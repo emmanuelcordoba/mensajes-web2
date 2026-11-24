@@ -23,6 +23,15 @@ class AppServiceProvider extends ServiceProvider
     public const UBICACIONES_POR_MINUTO = 10;
 
     /**
+     * Cuántos reportes de error por minuto, que también tienen el suyo.
+     *
+     * Treinta es holgado para una app sana —reporta cuando algo falla, no a intervalo— y
+     * acota al teléfono que entró en un bucle. El porqué de que tenga balde propio es el
+     * mismo que el de la ubicación y está abajo.
+     */
+    public const REPORTES_DE_ERROR_POR_MINUTO = 30;
+
+    /**
      * Register any application services.
      */
     public function register(): void
@@ -61,13 +70,18 @@ class AppServiceProvider extends ServiceProvider
      *
      * ⚠️ Diez por minuto es generoso para un cliente sano: la app manda cada 50 metros con
      * un freno de 15 segundos, o sea unas cuatro por minuto como techo.
+     *
+     * ⚠️ **El reporte de errores tiene balde propio por lo mismo.** Una app que entró en un
+     * bucle de errores reporta a la velocidad del bucle, y es justo cuando esa persona más
+     * necesita sus 120 para seguir trabajando. Además es una ruta pública que escribe: sin
+     * un tope aparte, cualquiera llena `error_logs` desde afuera sin tocar nada más.
      */
     protected function configureRateLimiting(): void
     {
         RateLimiter::for('api', function (Request $peticion): array {
-            // Por cuenta cuando hay token, y por IP cuando no: las tres rutas públicas de
-            // la app del cadete —login, postulación y el reseteo— entran sin cuenta, y una
-            // de ellas acepta cuatro imágenes de hasta 4 MB.
+            // Por cuenta cuando hay token, y por IP cuando no: las rutas públicas —login,
+            // postulación, el reseteo y el reporte de errores— entran sin cuenta, y una de
+            // ellas acepta cuatro imágenes de hasta 4 MB.
             $quien = $peticion->user()?->getAuthIdentifier() ?? $peticion->ip();
 
             $limites = [];
@@ -75,6 +89,11 @@ class AppServiceProvider extends ServiceProvider
             if ($peticion->routeIs('api.cadete-app.v1.ubicacion')) {
                 $limites[] = Limit::perMinute(self::UBICACIONES_POR_MINUTO)
                     ->by('ubicacion|'.$quien);
+            }
+
+            if ($peticion->routeIs('api.errors.store')) {
+                $limites[] = Limit::perMinute(self::REPORTES_DE_ERROR_POR_MINUTO)
+                    ->by('errores|'.$quien);
             }
 
             $limites[] = Limit::perMinute(self::PEDIDOS_POR_MINUTO)->by('api|'.$quien);

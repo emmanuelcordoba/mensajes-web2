@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ClienteApp\V1\AuthController;
 use App\Http\Controllers\Api\ClienteApp\V1\ClienteController;
 use App\Http\Controllers\Api\ClienteApp\V1\PedidoController;
 use App\Http\Controllers\Api\ClienteApp\V1\VerificacionController;
+use App\Http\Controllers\Api\ClienteApp\V2\DireccionController;
 use App\Http\Controllers\Api\ClienteApp\V2\PedidoController as PedidoControllerV2;
 use Illuminate\Support\Facades\Route;
 
@@ -100,15 +101,38 @@ Route::prefix('clientesapp')->group(function (): void {
 });
 
 /*
-| Y la v2, que son dos endpoints de la misma app.
+| Y la v2: el alta y la cotización, más las direcciones guardadas.
 |
 | ⚠️ `cotizar` va ANTES de nada que pueda comérselo y es un GET con parámetros, como la pide
 | la app. El alta es un POST a `pedidos/` con la barra final: así la manda
 | `data.service.ts:70`.
+|
+| ⚠️ **Las direcciones son lo primero de esta app cuyas URL NO las manda un teléfono
+| publicado**, así que son las que uno elegiría: un recurso REST, con `principal` como su
+| propia acción porque no es un campo que se edite sino una operación de dos escrituras. Ver
+| `DireccionController`.
+|
+| ⚠️ `{direccion}` es un entero y no un binding: el controlador la busca entre las del cliente
+| del token, que es lo que impide ver la de otro. Un binding resolvería cualquier id y dejaría
+| la comprobación como un paso que hay que recordar en cada endpoint nuevo.
 */
 Route::prefix('v2/clientesapp')->middleware(['auth:sanctum', 'rol:cliente_app'])->group(function (): void {
     Route::get('pedidos/cotizar', [PedidoControllerV2::class, 'cotizar'])
         ->name('api.cliente-app.v2.pedidos.cotizar');
     Route::post('pedidos', [PedidoControllerV2::class, 'store'])
         ->name('api.cliente-app.v2.pedidos.store');
+
+    Route::get('direcciones', [DireccionController::class, 'index'])
+        ->name('api.cliente-app.v2.direcciones.index');
+    Route::post('direcciones', [DireccionController::class, 'store'])
+        ->name('api.cliente-app.v2.direcciones.store');
+    Route::patch('direcciones/{direccion}', [DireccionController::class, 'update'])
+        ->whereNumber('direccion')
+        ->name('api.cliente-app.v2.direcciones.update');
+    Route::post('direcciones/{direccion}/principal', [DireccionController::class, 'principal'])
+        ->whereNumber('direccion')
+        ->name('api.cliente-app.v2.direcciones.principal');
+    Route::delete('direcciones/{direccion}', [DireccionController::class, 'destroy'])
+        ->whereNumber('direccion')
+        ->name('api.cliente-app.v2.direcciones.destroy');
 });

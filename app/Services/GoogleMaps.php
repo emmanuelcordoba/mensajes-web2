@@ -100,6 +100,39 @@ class GoogleMaps
     }
 
     /**
+     * El lugar que Google identifica con este `place_id`.
+     *
+     * ⚠️ **Es la forma de no creerle al teléfono dónde queda una dirección.** La app ya tiene
+     * el `place_id`, las coordenadas y la localidad de su propio Autocomplete y podría
+     * mandarlos todos; el problema es que entonces la cobertura se valida contra lo que dice
+     * el cliente, y una petición armada a mano guarda una dirección con un `place_id` de
+     * Tucumán y coordenadas de otra provincia. Resolviéndolo acá, provincia, localidad y
+     * coordenadas salen de Google y no del aparato que las manda.
+     *
+     * Cuesta una llamada por dirección guardada, y es barato: guardar es un acto deliberado,
+     * como mucho diez veces por cliente, mientras que cotizar son tres llamadas cada vez que
+     * alguien mira un precio.
+     *
+     * @return Ubicacion|null Null si Google no reconoce el lugar.
+     *
+     * @throws MapaNoDisponible
+     */
+    public function geocodificarPlaceId(string $placeId): ?Ubicacion
+    {
+        $respuesta = $this->pedir(self::GEOCODING, [
+            'place_id' => $placeId,
+            'region' => 'ar',
+            ...$this->idioma(),
+        ]);
+
+        if ($respuesta === null) {
+            return null;
+        }
+
+        return Ubicacion::desdeGeocoding($respuesta['results'][0]);
+    }
+
+    /**
      * Distancia de la ruta a recorrer, en metros.
      *
      * Es el mismo número que la app saca de `routes[0].legs[0].distance.value` con

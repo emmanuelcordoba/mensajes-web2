@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\MapaNoDisponible;
+use App\Support\Cobertura;
 use App\Support\Ubicacion;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -51,11 +52,9 @@ class GoogleMaps
      */
     public function geocodificar(string $direccion): ?Ubicacion
     {
-        $provincia = config('cobertura.provincia');
-
         $respuesta = $this->pedir(self::GEOCODING, [
             'address' => $direccion,
-            'components' => 'country:AR|administrative_area:'.(is_string($provincia) ? $provincia : ''),
+            'components' => 'country:AR|administrative_area:'.Cobertura::provincia(),
             'region' => 'ar',
             ...$this->idioma(),
         ]);

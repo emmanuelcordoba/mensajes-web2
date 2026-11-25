@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ClienteApp\V1\AuthController;
 use App\Http\Controllers\Api\ClienteApp\V1\ClienteController;
 use App\Http\Controllers\Api\ClienteApp\V1\PedidoController;
 use App\Http\Controllers\Api\ClienteApp\V1\VerificacionController;
+use App\Http\Controllers\Api\ClienteApp\V2\ConfiguracionController;
 use App\Http\Controllers\Api\ClienteApp\V2\DireccionController;
 use App\Http\Controllers\Api\ClienteApp\V2\PedidoController as PedidoControllerV2;
 use Illuminate\Support\Facades\Route;
@@ -117,6 +118,16 @@ Route::prefix('clientesapp')->group(function (): void {
 | la comprobación como un paso que hay que recordar en cada endpoint nuevo.
 */
 Route::prefix('v2/clientesapp')->middleware(['auth:sanctum', 'rol:cliente_app'])->group(function (): void {
+    /*
+    | Lo que la app tiene escrito adentro y debería preguntar: hoy, el área de cobertura.
+    |
+    | ⚠️ Endpoint propio y no un campo más de `getinicio`, porque las publicidades cambian
+    | seguido y esto casi nunca: la app tiene que poder guardarlo y andar sin red con la
+    | última copia. Ver `ConfiguracionController`.
+    */
+    Route::get('configuracion', [ConfiguracionController::class, 'index'])
+        ->name('api.cliente-app.v2.configuracion');
+
     Route::get('pedidos/cotizar', [PedidoControllerV2::class, 'cotizar'])
         ->name('api.cliente-app.v2.pedidos.cotizar');
     Route::post('pedidos', [PedidoControllerV2::class, 'store'])

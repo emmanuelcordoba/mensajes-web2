@@ -7,6 +7,7 @@ use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
 use App\Services\GoogleMaps;
+use App\Support\Ubicacion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -347,4 +348,38 @@ test('the new saved addresses endpoints are invisible to the published app', fun
         // Y no apareció nada nuevo colgado del cliente que la app no sepa leer.
         ->assertJsonMissingPath('cliente.direcciones')
         ->assertJsonMissingPath('cliente.direccion_principal');
+});
+
+test('the published app keeps its own hardcoded coverage, and the server does not move it', function () {
+    $cliente = unClienteDeLaAppPublicada();
+
+    /*
+    | 5/8 expone el área de cobertura para que la app deje de tenerla escrita adentro. Mientras
+    | la app publicada siga en los teléfonos, **sigue usando su copia** —`LOCALIDADES_CUBIERTAS`
+    | en `alta.page.ts:39` y la provincia contra el literal `'Tucumán'` en la 324—, así que lo
+    | único que hay que fijar es que el endpoint nuevo no cambie nada de lo que ella ya pide.
+    |
+    | ⚠️ **Y que las dos copias digan lo mismo.** Es el riesgo concreto de esta tarjeta: el día
+    | que se agregue una localidad en el servidor para la app nueva, la publicada la va a
+    | rechazar en su propia pantalla. Esta prueba falla si alguien cambia `config/cobertura.php`
+    | sin darse cuenta de eso, y el aviso es que hace falta publicar la app o aceptar el
+    | desajuste a propósito.
+    */
+    expect(Ubicacion::localidades())->toBe([
+        'San Miguel de Tucumán',
+        'Yerba Buena',
+        'Tafí Viejo',
+        'Banda del Río Salí',
+        'Alderetes',
+    ]);
+
+    // Y `getinicio` sigue devolviendo sólo el carrusel: la configuración NO se le colgó ahí,
+    // que es la pantalla que esta app abre siempre. El alta ya está fijada más arriba y no se
+    // repite: duplicar acá el cuerpo de 14 claves sería crear la segunda copia que este
+    // archivo existe para evitar.
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getinicio')
+        ->assertOk()
+        ->assertJsonMissingPath('cobertura')
+        ->assertJsonMissingPath('configuracion');
 });

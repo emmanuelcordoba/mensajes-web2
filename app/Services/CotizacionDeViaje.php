@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\MapaNoDisponible;
+use App\Support\Cobertura;
 use App\Support\Ubicacion;
 
 /**
@@ -153,7 +154,7 @@ class CotizacionDeViaje
         return implode(', ', [
             (string) ($datos['direccion_'.$punto] ?? ''),
             (string) ($datos['localidad_'.$punto] ?? ''),
-            (string) config('cobertura.provincia'),
+            Cobertura::provincia(),
         ]);
     }
 

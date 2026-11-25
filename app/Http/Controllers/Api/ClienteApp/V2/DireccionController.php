@@ -8,9 +8,11 @@ use App\Http\Controllers\Api\ClienteApp\V1\ControladorDeLaApp;
 use App\Http\Requests\Api\ClienteApp\V2\EditarDireccionRequest;
 use App\Http\Requests\Api\ClienteApp\V2\GuardarDireccionRequest;
 use App\Http\Resources\Api\ClienteApp\V2\DireccionDelCliente;
+use App\Http\Resources\Api\ClienteApp\V2\DireccionReciente;
 use App\Models\Cliente;
 use App\Models\DireccionCliente;
 use App\Services\DireccionesDelCliente;
+use App\Services\DireccionesRecientes;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -57,6 +59,28 @@ class DireccionController extends ControladorDeLaApp
             'ok' => true,
             'direcciones' => DireccionDelCliente::collection($this->direcciones->suyas($cliente)),
             'maximo' => DireccionCliente::MAXIMO_POR_CLIENTE,
+        ]);
+    }
+
+    /**
+     * Las que usó últimamente y todavía no guardó.
+     *
+     * No son filas que el cliente administre: salen de las paradas de sus propios pedidos, que
+     * es lo que 3/8 empezó a guardar. Lo que decide cuáles y en qué orden está en
+     * `DireccionesRecientes`.
+     *
+     * ⚠️ **Va en el mismo recurso que las guardadas y no en `pedidos`**, aunque salga de los
+     * pedidos: lo que la pantalla del alta pide es «las direcciones que puedo elegir», y que
+     * unas vengan de una tabla y otras de un `DISTINCT ON` es cosa del servidor. El día que
+     * esto tenga que salir de otro lado, la app no se entera.
+     */
+    public function recientes(Request $request, DireccionesRecientes $recientes): JsonResponse
+    {
+        $cliente = self::elCliente($request);
+
+        return response()->json([
+            'ok' => true,
+            'recientes' => DireccionReciente::collection($recientes->suyas($cliente)),
         ]);
     }
 

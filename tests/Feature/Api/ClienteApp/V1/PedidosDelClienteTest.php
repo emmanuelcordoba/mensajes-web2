@@ -4,6 +4,7 @@ use App\Models\Cadete;
 use App\Models\Cliente;
 use App\Models\Configuracion;
 use App\Models\LogEstadoPedido;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
@@ -611,6 +612,152 @@ test('a coordinate outside the planet does not reach the table', function () {
     }
 
     expect(Pedido::query()->count())->toBe(0);
+});
+
+// ------------------------------------------------------- repetir un pedido (4/8)
+
+/*
+| «Pedir otro igual»: el detalle trae el prellenado del alta, y el alta vuelve a cotizar.
+|
+| ⚠️ **No viaja el precio**, y es la decisión que más importa: el de un pedido de la semana
+| pasada no vale hoy. Mostrarlo como si valiera sería peor que no ofrecer la función.
+*/
+
+/** Le pone al pedido las dos paradas con punto, como las deja el alta de la app nueva. */
+function conLasDosParadas(Pedido $pedido, array $origen = [], array $destino = []): Pedido
+{
+    ParadaPedido::factory()->create(array_merge([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_ORIGEN,
+        'calle_altura' => 'San Luis 312',
+        'depto' => '3B',
+        'localidad' => 'San Miguel de Tucumán',
+        'lat' => -26.8255341,
+        'lon' => -65.2237405,
+        'place_id' => 'ChIJ-el-origen',
+    ], $origen));
+
+    ParadaPedido::factory()->create(array_merge([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_DESTINO,
+        'calle_altura' => 'Muñecas 500',
+        'depto' => null,
+        'localidad' => 'Yerba Buena',
+        'lat' => -26.81,
+        'lon' => -65.32,
+        'place_id' => 'ChIJ-el-destino',
+    ], $destino));
+
+    return $pedido;
+}
+
+test('the detail carries what it takes to order the same thing again', function () {
+    $cliente = unClienteConPedidos();
+
+    $pedido = conLasDosParadas(unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO, [
+        'tipo_paquete' => 'Caja',
+        'peso_paquete' => 'Hasta 5 kg',
+        'retorno_origen' => true,
+    ]));
+
+    $repetir = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->json('pedido.repetir');
+
+    expect($repetir['origen'])->toMatchArray([
+        'calle_altura' => 'San Luis 312',
+        'depto' => '3B',
+        'localidad' => 'San Miguel de Tucumán',
+        'direccion' => 'San Luis 312 3B, San Miguel de Tucumán',
+        'place_id' => 'ChIJ-el-origen',
+    ])
+        ->and($repetir['destino']['place_id'])->toBe('ChIJ-el-destino')
+        ->and($repetir['destino']['depto'])->toBeNull()
+        // El tipo, el peso y el retorno: lo que el cliente no tiene que volver a elegir.
+        ->and($repetir['tipo_paquete'])->toBe('Caja')
+        ->and($repetir['peso_paquete'])->toBe('Hasta 5 kg')
+        ->and($repetir['retorno_origen'])->toBeTrue();
+
+    // ⚠️ Y el precio NO está. El alta re-cotiza siempre: la tarifa cambia y la distancia se
+    // recalcula.
+    expect($repetir)->not->toHaveKey('costo')
+        ->and($repetir)->not->toHaveKey('valor');
+});
+
+test('an order from before 3/8 cannot be repeated, and says so', function () {
+    $cliente = unClienteConPedidos();
+
+    // Son los 971.357 que ya existen más todos los que siga mandando la app publicada. El
+    // campo viaja en null igual: la pantalla necesita saberlo al DIBUJAR el botón, no al
+    // tocarlo. Que no aparezca es mejor que que aparezca y falle.
+    $pedido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->assertJsonPath('pedido.repetir', null);
+});
+
+test('an order with coordinates but no place id cannot be repeated either', function () {
+    $cliente = unClienteConPedidos();
+
+    // ⚠️ Hace falta el `place_id` y no las coordenadas: es lo que deja que el alta vuelva a
+    // cotizar por el mismo camino que la primera vez. Un `place_id` de un comercio conoce su
+    // acceso, y un par de coordenadas se engancha al segmento de calle más cercano, así que
+    // repetir por coordenadas podría dar otra ruta y otro precio que el original.
+    $pedido = conLasDosParadas(
+        unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO),
+        destino: ['place_id' => null],
+    );
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->assertJsonPath('pedido.repetir', null);
+});
+
+test('an order with only one end registered cannot be repeated', function () {
+    $cliente = unClienteConPedidos();
+
+    $pedido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+
+    ParadaPedido::factory()->conElPunto()->create([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_ORIGEN,
+    ]);
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->assertJsonPath('pedido.repetir', null);
+});
+
+test('the list does not carry the prefill, because it would multiply the response', function () {
+    $cliente = unClienteConPedidos();
+
+    conLasDosParadas(unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO));
+
+    // El listado de un cliente habitual son cientos de pedidos, y esa pantalla no dibuja el
+    // botón. El prellenado es del detalle.
+    $pedidos = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk()
+        ->json('pedidos');
+
+    expect($pedidos[0])->not->toHaveKey('repetir');
+});
+
+test('the prefill of another client is not reachable', function () {
+    $cliente = unClienteConPedidos();
+    $otro = unClienteConPedidos(['telefono' => '3810000000'], 'otro-repetir@example.test');
+
+    $suyo = conLasDosParadas(unPedidoDelCliente($otro, Pedido::ESTADO_FINALIZADO));
+
+    // La misma regla del resto del detalle: 404 y no 403, porque los ids son correlativos.
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$suyo->id)
+        ->assertNotFound();
 });
 
 // ------------------------------------------------------------------- la puerta

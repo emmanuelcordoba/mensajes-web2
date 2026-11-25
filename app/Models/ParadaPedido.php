@@ -35,6 +35,11 @@ use Illuminate\Support\Carbon;
  * recibe la dirección como un texto libre de 255; y el panel no tiene ninguno de los dos. Lo
  * único que la tabla exige es que la fila diga algo: o la dirección desarmada, o un punto.
  *
+ * ⚠️ **`usada_en` no es una columna de esta tabla.** Es el `created_at` del pedido, y existe
+ * sólo en las paradas que devuelve `DireccionesRecientes`, que lo trae en la misma consulta
+ * para poder ordenar por último uso. En una parada leída de cualquier otra forma es null. Está
+ * declarado abajo porque el recurso lo lee, y tiene cast por lo mismo.
+ *
  * @property int $id
  * @property int $pedido_id
  * @property int $orden
@@ -46,6 +51,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $place_id
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
+ * @property Carbon|null $usada_en
  * @property-read Pedido $pedido
  */
 #[Fillable([
@@ -190,6 +196,12 @@ class ParadaPedido extends Model
      * no para contar plata. Lo de `Pedido` —que `valor` y `garantia` NO se castean— vale igual
      * y por el mismo motivo al revés.
      *
+     * ⚠️ **`usada_en` NO es una columna de esta tabla**: es el `created_at` del pedido, que
+     * `DireccionesRecientes` trae en la misma consulta para poder ordenar por último uso y para
+     * que la app pueda decir «usada el 12/11». El cast está acá porque sin él llega como texto
+     * y el recurso tendría que parsearlo. En una parada leída de cualquier otra forma el
+     * atributo no existe, y un cast sobre un atributo ausente no hace nada.
+     *
      * @return array<string, string>
      */
     protected function casts(): array
@@ -198,6 +210,7 @@ class ParadaPedido extends Model
             'orden' => 'integer',
             'lat' => 'float',
             'lon' => 'float',
+            'usada_en' => 'datetime',
         ];
     }
 }

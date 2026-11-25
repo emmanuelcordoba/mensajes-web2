@@ -124,6 +124,12 @@ Route::prefix('v2/clientesapp')->middleware(['auth:sanctum', 'rol:cliente_app'])
 
     Route::get('direcciones', [DireccionController::class, 'index'])
         ->name('api.cliente-app.v2.direcciones.index');
+
+    // ⚠️ Antes de cualquier `direcciones/{direccion}`: aunque hoy el parámetro sea numérico y
+    // no pueda comerse esta URL, el orden es lo que lo sostiene si mañana deja de serlo.
+    Route::get('direcciones/recientes', [DireccionController::class, 'recientes'])
+        ->name('api.cliente-app.v2.direcciones.recientes');
+
     Route::post('direcciones', [DireccionController::class, 'store'])
         ->name('api.cliente-app.v2.direcciones.store');
     Route::patch('direcciones/{direccion}', [DireccionController::class, 'update'])

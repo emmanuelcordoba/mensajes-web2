@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Api\ClienteApp\V1;
 
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Services\FotosDePerfil;
 use App\Support\Momento;
@@ -41,6 +42,24 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class PedidoDelCliente extends JsonResource
 {
+    /** Si esta respuesta trae el prellenado para «pedir otro igual». Ver `conRepetir()`. */
+    protected bool $conElPrellenado = false;
+
+    /**
+     * Pide que la respuesta incluya `repetir`.
+     *
+     * ⚠️ **Sólo lo usa el detalle, y es a propósito.** Este recurso sirve a las dos pantallas,
+     * y el listado de un cliente habitual son cientos de pedidos: ponerle a cada uno los dos
+     * extremos desarmados multiplicaría la respuesta por un dato que esa pantalla no dibuja. El
+     * botón está en el detalle, que es un pedido solo.
+     */
+    public function conRepetir(): static
+    {
+        $this->conElPrellenado = true;
+
+        return $this;
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -60,6 +79,71 @@ class PedidoDelCliente extends JsonResource
             'created_at' => Momento::enApi($this->created_at),
             'updated_at' => Momento::enApi($this->updated_at),
             'cadete' => $this->elCadete(),
+
+            // ⚠️ Una clave nueva en una respuesta que ya lee la app publicada. Es aditiva y por
+            // eso entra: las pantallas leen las claves que conocen y ésta la ignoran. Lo que no
+            // se podría hacer es cambiar o sacar una de las de arriba.
+            ...($this->conElPrellenado ? ['repetir' => $this->elPrellenado()] : []),
+        ];
+    }
+
+    /**
+     * Lo que hace falta para volver a pedir lo mismo, o null si este pedido no se puede
+     * repetir.
+     *
+     * ⚠️ **No viaja el precio, y es la decisión que más importa de esta función.** El de un
+     * pedido de la semana pasada no vale hoy: la tarifa cambia y la distancia se recalcula. El
+     * alta vuelve a cotizar siempre, y mostrar el precio viejo como si valiera sería peor que
+     * no ofrecer la función.
+     *
+     * ⚠️ **Hace falta el `place_id` de los dos extremos**, no las coordenadas. Es lo que deja
+     * que el alta vuelva a cotizar por el mismo camino que la primera vez: la app le pasa a
+     * Directions un `place_id`, y un `place_id` de un comercio conoce su acceso mientras que un
+     * par de coordenadas se engancha al segmento de calle más cercano. Repetir un pedido con
+     * coordenadas podría dar otra ruta y otro precio que el original.
+     *
+     * ⚠️ **Entonces en los pedidos anteriores a 3/8 esto es null**, que son los 971.357 que ya
+     * existen más todos los que siga mandando la app publicada, que no manda el punto. Que el
+     * botón no aparezca es mejor que que aparezca y falle, y por eso el campo viaja igual: la
+     * pantalla necesita saberlo al dibujar, no al tocar.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function elPrellenado(): ?array
+    {
+        $pedido = $this->resource;
+        $origen = $pedido->origen();
+        $destino = $pedido->destino();
+
+        if ($origen?->place_id === null || $destino?->place_id === null) {
+            return null;
+        }
+
+        return [
+            'origen' => self::elExtremo($origen),
+            'destino' => self::elExtremo($destino),
+            'tipo_paquete' => $pedido->tipo_paquete,
+            'peso_paquete' => $pedido->peso_paquete,
+            'retorno_origen' => $pedido->retorno_origen,
+        ];
+    }
+
+    /**
+     * Un extremo con la misma forma que una dirección reciente o guardada, para que la pantalla
+     * del alta lo cargue igual que si el cliente lo hubiera elegido de una lista.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function elExtremo(ParadaPedido $parada): array
+    {
+        return [
+            'calle_altura' => $parada->calle_altura,
+            'depto' => $parada->depto,
+            'localidad' => $parada->localidad,
+            'direccion' => $parada->comoTexto(),
+            'lat' => $parada->lat,
+            'lon' => $parada->lon,
+            'place_id' => $parada->place_id,
         ];
     }
 

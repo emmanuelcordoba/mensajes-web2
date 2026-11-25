@@ -41,7 +41,9 @@ class PedidoController extends ControladorDeLaApp
 
         return response()->json([
             'ok' => true,
-            'pedido' => new PedidoDelCliente($pedido->load('cadete.user.foto')),
+            // `conRepetir()` sólo acá: ésta es la pantalla que tiene el botón «pedir otro
+            // igual», y el listado no lo dibuja. Ver `PedidoDelCliente`.
+            'pedido' => (new PedidoDelCliente($pedido->load('cadete.user.foto', 'paradas')))->conRepetir(),
         ]);
     }
 

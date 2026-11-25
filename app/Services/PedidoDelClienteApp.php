@@ -6,6 +6,7 @@ use App\Models\Cliente;
 use App\Models\LogEstadoPedido;
 use App\Models\Pedido;
 use App\Models\User;
+use App\Support\Direccion;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -177,18 +178,13 @@ class PedidoDelClienteApp
     }
 
     /**
-     * «San Luis 312 3B, San Miguel de Tucumán»: calle y altura, el depto si vino, y la
-     * localidad después de la coma.
-     *
-     * ⚠️ El sistema viejo pregunta `$request->has('direccion_origen_depto')`, y `has()` es
-     * verdadero cuando la clave está aunque valga null: la app la manda siempre, así que la
-     * dirección quedaba con un espacio de más antes de la coma. Acá se mira si tiene algo.
+     * El formato vive en `Support\Direccion` y no acá, porque lo necesitan dos lados: el
+     * pedido y las direcciones guardadas del cliente, que tienen que verse igual y además
+     * mantener en sincronía `clientes.direccion`, la que lee el panel.
      */
     protected static function armarDireccion(string $calleYAltura, ?string $depto, string $localidad): string
     {
-        $depto = trim((string) $depto);
-
-        return trim($calleYAltura).($depto === '' ? '' : ' '.$depto).', '.trim($localidad);
+        return Direccion::armar($calleYAltura, $depto, $localidad);
     }
 
     /** Un monto que puede no venir. */

@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -62,6 +63,8 @@ use Illuminate\Support\Collection;
  * @property Carbon|null $deleted_at
  * @property-read User|null $user
  * @property-read Collection<int, Pedido> $pedidos
+ * @property-read Collection<int, DireccionCliente> $direcciones
+ * @property-read DireccionCliente|null $direccionPrincipal
  */
 #[Fillable([
     'numero',
@@ -109,6 +112,37 @@ class Cliente extends Model
     public function pedidos(): HasMany
     {
         return $this->hasMany(Pedido::class);
+    }
+
+    /**
+     * Las direcciones que se guardó para no volver a tipearlas.
+     *
+     * ⚠️ **No reemplazan a `direccion`**, que es la columna que ve y busca el panel. Son dos
+     * cosas con el mismo nombre: ésta es texto libre de quien cargó el cliente, y aquéllas son
+     * direcciones verificadas, con localidad y coordenadas. Ver `DireccionCliente`.
+     *
+     * La principal primero, y después las más nuevas: es el orden en que la app las ofrece.
+     *
+     * @return HasMany<DireccionCliente, $this>
+     */
+    public function direcciones(): HasMany
+    {
+        return $this->hasMany(DireccionCliente::class)
+            ->orderByDesc('principal')
+            ->orderByDesc('id');
+    }
+
+    /**
+     * La que la app ofrece primero.
+     *
+     * Es una relación y no un `direcciones()->firstWhere(...)` para que se pueda cargar con
+     * `with()` sin traer las diez: la pantalla de inicio del alta necesita ésta sola.
+     *
+     * @return HasOne<DireccionCliente, $this>
+     */
+    public function direccionPrincipal(): HasOne
+    {
+        return $this->hasOne(DireccionCliente::class)->where('principal', true);
     }
 
     /**

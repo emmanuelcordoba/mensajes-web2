@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Models\Cliente;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -46,5 +47,31 @@ class PedidoFactory extends Factory
     public function enEstado(string $estado): static
     {
         return $this->state(fn (array $atributos): array => ['estado' => $estado]);
+    }
+
+    /**
+     * Un pedido con su recorrido escrito: las dos paradas, cada una con su punto.
+     *
+     * ⚠️ **No es el estado por omisión, y es a propósito.** La mayoría de los pedidos de esta
+     * tabla no tiene ninguna parada —los 959.973 que ya existen, los que carga el panel y los
+     * que manda la app publicada—, así que «sin recorrido» es el caso normal y tiene que ser lo
+     * que una prueba obtiene cuando no pide otra cosa.
+     *
+     * Es `afterCreating` y no un `state`: una parada es una fila hija y necesita el `pedido_id`,
+     * así que no puede salir de los atributos del pedido.
+     *
+     * @param  int  $cuantas  Para el día que un pedido sea un recorrido de verdad. Hoy, dos.
+     */
+    public function conElRecorrido(int $cuantas = 2): static
+    {
+        return $this->afterCreating(function (Pedido $pedido) use ($cuantas): void {
+            foreach (range(ParadaPedido::ORDEN_DEL_ORIGEN, $cuantas) as $orden) {
+                ParadaPedido::factory()->conElPunto()->enElOrden($orden)->create([
+                    'pedido_id' => $pedido->id,
+                ]);
+            }
+
+            $pedido->unsetRelation('paradas');
+        });
     }
 }

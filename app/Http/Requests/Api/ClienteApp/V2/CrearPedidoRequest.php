@@ -17,6 +17,24 @@ use App\Http\Requests\Api\ClienteApp\V1\PeticionDeLaApp;
  * ⚠️ **`costo` lo manda el cliente y el servidor lo cree.** Es el precio que él mismo
  * cotizó, dando la vuelta por el teléfono. El porqué de que no se pueda cerrar desde acá
  * está en `PedidoDelClienteApp::crear()`.
+ *
+ * ## El punto de cada extremo: opcional, y no se verifica
+ *
+ * `place_id`, `lat` y `lon` por extremo son **opcionales**, y van a seguir siéndolo: la app
+ * publicada no los manda —hoy los calcula, los usa para cotizar y los tira— y un pedido sin
+ * ellos tiene que seguir entrando.
+ *
+ * Lo que no se acepta es la mitad inútil: **un `place_id` sin coordenadas**, que no se puede ni
+ * ubicar en un mapa. Al revés sí vale, y es importante que valga: un par de coordenadas solo ya
+ * es un punto al que se puede ir. La misma asimetría está en `ParadaPedido::ponerElPunto()`.
+ *
+ * ⚠️ **Y no se verifican contra Google, al revés que en las direcciones guardadas.** Es
+ * deliberado y conviene entender la diferencia. En `DireccionesDelCliente::guardar()` el
+ * `place_id` se resuelve en el servidor porque de ahí sale la decisión de cobertura; acá no se
+ * decide nada con esto: el precio ya viene del cliente (COT-1) y estas columnas son el recuerdo
+ * de dónde fue el pedido. Verificarlas costaría dos llamadas a Google en el camino de cada alta
+ * —el camino caliente— para cuidar un dato cuyo único efecto, si viniera mal, es que la lista
+ * de direcciones recientes de ese mismo cliente le muestre algo equivocado a él.
  */
 class CrearPedidoRequest extends PeticionDeLaApp
 {
@@ -34,6 +52,9 @@ class CrearPedidoRequest extends PeticionDeLaApp
             'direccion_destino_depto' => ['nullable', 'string', 'max:10'],
             'direccion_destino_localidad' => ['required', 'string', 'max:30'],
 
+            ...self::elPunto('origen'),
+            ...self::elPunto('destino'),
+
             'costo' => ['required', 'numeric', 'min:0'],
             'tipo_paquete' => ['required', 'string', 'max:255'],
             'peso_paquete' => ['required', 'string', 'max:255'],
@@ -44,6 +65,45 @@ class CrearPedidoRequest extends PeticionDeLaApp
 
             'telefono' => ['required', 'string', 'max:255'],
             'detalle' => ['nullable', 'string', 'max:255'],
+        ];
+    }
+
+    /**
+     * Las reglas del punto de un extremo.
+     *
+     * Las dos coordenadas se exigen entre sí: una latitud sin longitud no es nada. Y el
+     * `place_id` exige las coordenadas, **pero no al revés**: un par de coordenadas solo ya es
+     * un punto al que se puede ir y por el que se puede rutear, mientras que un `place_id` sin
+     * coordenadas no se puede ni ubicar en un mapa. La misma asimetría está en
+     * `ParadaPedido::ponerElPunto()`, que es donde se escribe.
+     *
+     * Los nombres siguen el prefijo que ya usa la app para los otros campos del extremo
+     * —`direccion_origen_...`—, así que el cuerpo del alta no cambia de forma: se le agregan
+     * tres campos a cada lado.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function elPunto(string $extremo): array
+    {
+        $campo = 'direccion_'.$extremo.'_';
+
+        return [
+            $campo.'place_id' => ['nullable', 'string', 'max:255'],
+
+            // Las coordenadas se exigen entre sí, y además las exige el `place_id`: la regla
+            // va acá y no allá porque «si viene X tiene que venir Y» se escribe sobre Y.
+            $campo.'lat' => [
+                'nullable',
+                'numeric',
+                'between:-90,90',
+                'required_with:'.$campo.'lon,'.$campo.'place_id',
+            ],
+            $campo.'lon' => [
+                'nullable',
+                'numeric',
+                'between:-180,180',
+                'required_with:'.$campo.'lat,'.$campo.'place_id',
+            ],
         ];
     }
 

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LeeLoQueEscribeLaBase;
+use App\Support\Ubicacion;
 use Database\Factories\PedidoFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
@@ -67,6 +68,7 @@ use Illuminate\Support\Carbon;
  * @property-read Cadete|null $cadete
  * @property-read User|null $user
  * @property-read Collection<int, LogEstadoPedido> $logs
+ * @property-read Collection<int, ParadaPedido> $paradas
  */
 #[Fillable([
     'direccion',
@@ -189,6 +191,95 @@ class Pedido extends Model
             'gastronomia' => 'boolean',
             'retorno_origen' => 'boolean',
         ];
+    }
+
+    /**
+     * El recorrido: los puntos del pedido, en orden.
+     *
+     * ⚠️ **Puede estar vacío, y es el caso normal.** Los 959.973 pedidos que ya existen no
+     * tienen ninguno, los que carga el panel escriben direcciones en texto libre y la app
+     * publicada calcula el punto para cotizar pero no lo manda en el alta. «¿Tiene paradas?»
+     * es la pregunta que hay que hacerle a un pedido antes de ofrecer «repetirlo» o de
+     * mostrarlo entre las direcciones recientes, y muchas veces la respuesta es no.
+     *
+     * ⚠️ **Hoy son dos como máximo**, el origen y el destino. Está planteado permitir más: que
+     * el pedido sea un recorrido. Por eso es una relación ordenada y no dos accesores, aunque
+     * `origen()` y `destino()` sean lo único que se usa por ahora.
+     *
+     * @return HasMany<ParadaPedido, $this>
+     */
+    public function paradas(): HasMany
+    {
+        return $this->hasMany(ParadaPedido::class)->orderBy('orden');
+    }
+
+    /** De dónde sale: la parada 1, o null si de este pedido no quedó más que el texto. */
+    public function origen(): ?ParadaPedido
+    {
+        return $this->paradas->firstWhere('orden', ParadaPedido::ORDEN_DEL_ORIGEN);
+    }
+
+    /**
+     * A dónde va: la última parada.
+     *
+     * ⚠️ **Es la última de las que no son el origen, no simplemente la más alta.** La
+     * diferencia aparece en un pedido al que sólo se le pudo registrar el origen: ahí la
+     * parada más alta ES el origen, y devolverla sería decir que sale y llega al mismo lugar.
+     * Con un recorrido de verdad, esto sigue siendo la que cierra.
+     */
+    public function destino(): ?ParadaPedido
+    {
+        return $this->paradas
+            ->where('orden', '>', ParadaPedido::ORDEN_DEL_ORIGEN)
+            ->last();
+    }
+
+    /**
+     * Escribe una parada del recorrido, o ninguna si no hay nada que escribir.
+     *
+     * ⚠️ **El pedido tiene que estar guardado**: una parada es una fila hija y necesita el
+     * `pedido_id`. Es la única diferencia de forma con el esquema de columnas que esto
+     * reemplaza, y por eso los tres caminos que escriben pedidos llaman a esto DESPUÉS del
+     * `save()` y dentro de la misma transacción.
+     *
+     * ⚠️ **Devuelve null cuando la parada no diría nada**, o sea sin dirección desarmada y sin
+     * coordenadas. Pasa de verdad: la API de integración cotiza, Google no contesta, y ese
+     * extremo queda igual que el de un pedido del panel. Escribir una fila toda nula sería
+     * indistinguible de no tener parada, y la tabla lo rechaza con un CHECK.
+     *
+     * Es `updateOrCreate` sobre `(pedido_id, orden)`, que es único: reescribir un extremo
+     * mueve la fila que ya estaba en lugar de agregar una segunda.
+     *
+     * @param  int  $orden  `ParadaPedido::ORDEN_DEL_ORIGEN` o `ORDEN_DEL_DESTINO`.
+     */
+    public function ponerLaParada(
+        int $orden,
+        ?string $calleAltura,
+        ?string $depto,
+        ?string $localidad,
+        ?Ubicacion $ubicacion,
+    ): ?ParadaPedido {
+        $parada = new ParadaPedido;
+        $parada->ponerElPunto($ubicacion);
+
+        if ($calleAltura === null && ! $parada->tienePunto()) {
+            return null;
+        }
+
+        $guardada = $this->paradas()->updateOrCreate(['orden' => $orden], [
+            'calle_altura' => $calleAltura,
+            'depto' => $depto,
+            'localidad' => $localidad,
+            'lat' => $parada->lat,
+            'lon' => $parada->lon,
+            'place_id' => $parada->place_id,
+        ]);
+
+        // Si la relación ya estaba cargada, quedó vieja: `origen()` y `destino()` leen de ella
+        // y devolverían el recorrido de antes de esta escritura.
+        $this->unsetRelation('paradas');
+
+        return $guardada;
     }
 
     /** @return BelongsTo<Cliente, $this> */

@@ -463,6 +463,156 @@ test('the errors name the fields the way the person sees them', function () {
     expect($respuesta->json('error.direccion_destino_calle_altura.0'))->toContain('calle y altura (B)');
 });
 
+// --------------------------------------------------- el punto de cada extremo (v2)
+
+/*
+| Lo que hasta ahora se tiraba: la app manda los campos separados y además tiene el
+| `place_id` y las coordenadas del autocompletado, y el servidor pegaba todo en un texto y
+| perdía el resto. Sin esto no hay «recientes» ni «repetir pedido»: lo único que se podría
+| ofrecer como dirección reciente es una tira de texto que para cotizar hay que volver a
+| geocodificar, o sea una llamada a Google por cada sugerencia que el cliente toca.
+*/
+
+/** El punto de un extremo, como lo tiene la app después de elegir del autocompletado. */
+function elPuntoDelExtremo(string $extremo, array $cambios = []): array
+{
+    return array_merge([
+        'direccion_'.$extremo.'_place_id' => 'ChIJ-el-de-'.$extremo,
+        'direccion_'.$extremo.'_lat' => -26.8255341,
+        'direccion_'.$extremo.'_lon' => -65.2237405,
+    ], $cambios);
+}
+
+test('the order keeps each end as a stop, and the one line text as well', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_origen_depto' => '3B',
+            ...elPuntoDelExtremo('origen'),
+            ...elPuntoDelExtremo('destino', [
+                'direccion_destino_lat' => -26.81,
+                'direccion_destino_lon' => -65.32,
+            ]),
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+    $origen = $pedido->origen();
+    $destino = $pedido->destino();
+
+    expect($pedido->paradas->pluck('orden')->all())->toBe([1, 2])
+        ->and($origen->calle_altura)->toBe('San Luis 312')
+        ->and($origen->depto)->toBe('3B')
+        ->and($origen->localidad)->toBe('San Miguel de Tucumán')
+        ->and($origen->lat)->toBe(-26.8255341)
+        ->and($origen->lon)->toBe(-65.2237405)
+        ->and($origen->place_id)->toBe('ChIJ-el-de-origen')
+        ->and($destino->calle_altura)->toBe('Muñecas 500')
+        ->and($destino->depto)->toBeNull()
+        ->and($destino->lat)->toBe(-26.81)
+        ->and($destino->place_id)->toBe('ChIJ-el-de-destino');
+
+    // ⚠️ Y el texto de una línea sigue igual: lo leen el panel, el cadete, la impresión y los
+    // listados. Las paradas son el mismo dato desarmado, no su reemplazo.
+    expect($pedido->direccion)->toBe('San Luis 312 3B, San Miguel de Tucumán')
+        ->and($pedido->destino)->toBe('Muñecas 500, San Miguel de Tucumán');
+});
+
+test('an order from the published app, with no point, still goes through', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    // La app que está en los teléfonos calcula el punto, lo usa para cotizar y lo tira: no lo
+    // manda. «Sin punto» tiene que seguir siendo un alta válida, y lo va a ser siempre porque
+    // los pedidos del panel tampoco lo tienen.
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta())
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    // ⚠️ Las paradas SÍ se escriben igual, sin punto: la calle y la localidad la app las manda
+    // desde siempre y hasta ahora también se perdían dentro del texto. Una parada sin
+    // coordenadas es un estado normal y permanente de la tabla.
+    expect($pedido->origen()->tienePunto())->toBeFalse()
+        ->and($pedido->origen()->place_id)->toBeNull()
+        ->and($pedido->destino()->place_id)->toBeNull()
+        ->and($pedido->origen()->localidad)->toBe('San Miguel de Tucumán')
+        ->and($pedido->origen()->calle_altura)->toBe('San Luis 312');
+});
+
+test('a place id without coordinates is refused, but coordinates alone are kept', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    // La mitad inútil: un `place_id` sin coordenadas no se puede ni ubicar en un mapa.
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_origen_place_id' => 'ChIJ-sin-coordenadas',
+        ]))
+        ->assertStatus(422);
+
+    expect($respuesta->json('error'))->toHaveKeys([
+        'direccion_origen_lat',
+        'direccion_origen_lon',
+    ]);
+
+    expect(Pedido::query()->count())->toBe(0);
+
+    // ⚠️ Al revés sí vale, y es importante que valga: un par de coordenadas solo ya es un punto
+    // al que se puede ir y por el que se puede rutear. Es lo que manda la API de integración
+    // cuando el consumidor da coordenadas en vez de texto.
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_origen_lat' => -26.83,
+            'direccion_origen_lon' => -65.2,
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->origen()->lat)->toBe(-26.83)
+        ->and($pedido->origen()->lon)->toBe(-65.2)
+        ->and($pedido->origen()->place_id)->toBeNull();
+});
+
+test('half a coordinate is not a point', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_destino_lat' => -26.83,
+        ]))
+        ->assertStatus(422)
+        ->assertJsonPath('code', 422);
+
+    expect(Pedido::query()->count())->toBe(0);
+});
+
+test('a coordinate outside the planet does not reach the table', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    foreach ([
+        ['direccion_origen_lat' => 91, 'direccion_origen_lon' => -65.2],
+        ['direccion_origen_lat' => -26.8, 'direccion_origen_lon' => 181],
+    ] as $cambio) {
+        $this->actingAs($cliente->user, 'sanctum')
+            ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta($cambio))
+            ->assertStatus(422);
+    }
+
+    expect(Pedido::query()->count())->toBe(0);
+});
+
 // ------------------------------------------------------------------- la puerta
 
 test('all six need a token and the client role', function () {

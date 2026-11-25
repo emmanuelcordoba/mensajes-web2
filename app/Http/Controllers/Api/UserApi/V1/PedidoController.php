@@ -9,6 +9,7 @@ use App\Http\Requests\Api\UserApi\V1\CrearPedidoPorApiRequest;
 use App\Http\Resources\Api\UserApi\V1\PedidoDeLaApi;
 use App\Models\Configuracion;
 use App\Models\LogEstadoPedido;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Models\User;
 use App\Services\CotizacionDeViaje;
@@ -154,6 +155,39 @@ class PedidoController extends Controller
 
             $pedido->plataforma_origen = Pedido::PLATAFORMA_API;
             $pedido->save();
+
+            /*
+            | Y el recorrido, que acá sale gratis: la cotización devuelve las ubicaciones ya
+            | resueltas —por eso las devuelve, ver `CotizacionDeViaje`—, así que guardar las
+            | coordenadas y el `place_id` no cuesta ninguna llamada más.
+            |
+            | ⚠️ La localidad es **la que devolvió Google**, no la que declaró el consumidor.
+            | Las dos tienen que coincidir para llegar hasta acá —`CotizacionDeViaje` rechaza
+            | el viaje cuando no—, y de las dos ésta es la verificada.
+            |
+            | ⚠️ `calle_altura` y `depto` quedan en null, y no es un olvido: esta API recibe la
+            | dirección como un texto libre de hasta 255 caracteres y no tiene campo de depto,
+            | así que no hay de dónde sacar una «calle y altura» de 40 sin cortar a ciegas. El
+            | texto completo está en `direccion` y `destino`, como siempre.
+            |
+            | ⚠️ Y cuando Google no contestó, `$cotizacion[$extremo]` es null: ahí no se escribe
+            | parada, porque una fila sin dirección desarmada y sin coordenadas no diría nada.
+            | Ese extremo queda igual que el de un pedido del panel, y por eso los dos se
+            | registran por separado: puede resolverse uno y no el otro, y el `orden` es lo que
+            | hace que una sola parada no se confunda con «de acá salió».
+            |
+            | Va después del `save()` porque una parada es una fila hija y necesita el
+            | `pedido_id`.
+            */
+            foreach ([ParadaPedido::ORDEN_DEL_ORIGEN => 'origen', ParadaPedido::ORDEN_DEL_DESTINO => 'destino'] as $orden => $extremo) {
+                $pedido->ponerLaParada(
+                    $orden,
+                    calleAltura: null,
+                    depto: null,
+                    localidad: $cotizacion[$extremo]?->localidad,
+                    ubicacion: $cotizacion[$extremo],
+                );
+            }
 
             LogEstadoPedido::registrar($pedido, LogEstadoPedido::API, userId: $cuenta->id);
 

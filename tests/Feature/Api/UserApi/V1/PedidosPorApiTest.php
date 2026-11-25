@@ -470,6 +470,89 @@ test('an order by coordinates stores the address Google returned', function () {
     expect(Pedido::query()->sole()->direccion)->toBe('Av. Aconquija 1200, Yerba Buena, Tucumán');
 });
 
+test('the order keeps the point the quote already resolved, for free', function () {
+    // ⚠️ Acá no cuesta ninguna llamada más: la cotización devuelve las ubicaciones ya
+    // resueltas —por eso las devuelve— así que guardar las coordenadas y el `place_id` sale
+    // gratis. Es lo que después deja ubicar el pedido en un mapa sin volver a geocodificar.
+    googleContesta(
+        origen: unaGeocodificacion(localidad: 'Yerba Buena', direccion: 'Av. Aconquija 1200'),
+        destino: unaGeocodificacion(),
+    );
+
+    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+        ->postJson('/api/usersapi/pedidos', elAlta([
+            'localidad_origen' => 'Yerba Buena',
+            'direccion_origen' => 'Av. Aconquija 1200',
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->origen()->lat)->toBe(-26.83)
+        ->and($pedido->origen()->lon)->toBe(-65.2)
+        ->and($pedido->origen()->place_id)->not->toBeNull()
+        // ⚠️ La localidad es la que devolvió GOOGLE, que de las dos es la verificada: la que
+        // declaró el consumidor tiene que coincidir para llegar hasta acá, y el control de eso
+        // está en `CotizacionDeViaje`.
+        ->and($pedido->origen()->localidad)->toBe('Yerba Buena')
+        ->and($pedido->destino()->localidad)->toBe('San Miguel de Tucumán');
+
+    // ⚠️ Y calle y depto quedan en null, que no es un olvido: esta API recibe la dirección como
+    // un texto libre y no tiene campo de depto, así que no hay de dónde sacar una «calle y
+    // altura» de 40 sin cortar a ciegas. El texto completo está en `direccion`.
+    expect($pedido->origen()->calle_altura)->toBeNull()
+        ->and($pedido->origen()->depto)->toBeNull()
+        ->and($pedido->origen()->comoTexto())->toBeNull();
+});
+
+test('an order by coordinates keeps the coordinates and no place id', function () {
+    googleContesta();
+
+    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+        ->postJson('/api/usersapi/pedidos', [
+            'origen' => 'Un comercio',
+            'destino' => 'Alguien',
+            'origen_lat' => -26.83,
+            'origen_lng' => -65.2,
+            'destino_lat' => -26.81,
+            'destino_lng' => -65.22,
+        ])
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    // ⚠️ Las coordenadas que mandó el consumidor manda, y el `place_id` se descarta a
+    // propósito: `geocodificarCoordenadas()` lo tira porque rutear por él movería el extremo al
+    // lugar que Google encontró cerca. Un punto sin `place_id` igual es un punto, y por eso la
+    // regla de `ParadaPedido::ponerElPunto()` no exige los tres juntos.
+    expect($pedido->origen()->lat)->toBe(-26.83)
+        ->and($pedido->origen()->lon)->toBe(-65.2)
+        ->and($pedido->origen()->place_id)->toBeNull()
+        ->and($pedido->origen()->comoUbicacion()->comoParametro())->toBe('-26.83,-65.2');
+});
+
+test('an order created while the map was down gets no stops at all', function () {
+    Http::fake([GoogleMaps::GEOCODING.'*' => Http::response('', 500)]);
+
+    // El alta no se pierde —eso ya está probado más arriba— y el pedido queda sin recorrido,
+    // que es el mismo estado que uno del panel.
+    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    // ⚠️ **Cero paradas, no dos paradas vacías.** Por este camino no hay `calle_altura` —la API
+    // recibe un texto libre de 255— así que sin la respuesta de Google no queda nada que
+    // escribir, y una fila toda nula no se distinguiría de no tener parada. Es la ventaja
+    // concreta de la tabla sobre las columnas: el pedido no paga filas por datos que no tiene.
+    expect($pedido->paradas)->toBeEmpty()
+        ->and($pedido->origen())->toBeNull()
+        ->and($pedido->destino())->toBeNull()
+        // Pero el texto sí: el cadete tiene que poder ir.
+        ->and($pedido->direccion)->toBe('San Luis 312, San Miguel de Tucumán');
+});
+
 test('the order that comes back carries what a consumer needs to follow it', function () {
     googleContesta();
 

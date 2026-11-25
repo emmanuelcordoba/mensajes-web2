@@ -34,8 +34,8 @@ test('every model points at a table that exists', function () {
     }
 
     // Una guarda para que la prueba no pase en vacío si el recorrido deja de
-    // encontrar los modelos. Son las 20 tablas de dominio más PersonalAccessToken.
-    expect($modelos)->toHaveCount(21);
+    // encontrar los modelos. Son las 21 tablas de dominio más PersonalAccessToken.
+    expect($modelos)->toHaveCount(22);
 
     $faltantes = array_filter($modelos, fn (string $tabla): bool => ! Schema::hasTable($tabla));
 

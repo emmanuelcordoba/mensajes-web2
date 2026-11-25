@@ -4,9 +4,11 @@ namespace App\Services;
 
 use App\Models\Cliente;
 use App\Models\LogEstadoPedido;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Models\User;
 use App\Support\Direccion;
+use App\Support\Ubicacion;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -170,11 +172,67 @@ class PedidoDelClienteApp
             $pedido->user_id = $cuenta->id;
             $pedido->save();
 
+            // Y el recorrido: los mismos dos extremos desarmados, que es lo que no se puede
+            // sacar del texto de arriba. Va después del `save()` porque una parada es una fila
+            // hija y necesita el `pedido_id`, y adentro de esta transacción porque un pedido a
+            // medio escribir no sirve.
+            self::ponerElExtremo($pedido, ParadaPedido::ORDEN_DEL_ORIGEN, 'origen', $datos);
+            self::ponerElExtremo($pedido, ParadaPedido::ORDEN_DEL_DESTINO, 'destino', $datos);
+
             LogEstadoPedido::registrar($pedido, LogEstadoPedido::CLIENTE_APP, userId: $cuenta->id);
 
             // `numero` lo escribe PostgreSQL al insertar.
             return $pedido->refresh();
         });
+    }
+
+    /**
+     * Guarda un extremo como parada del recorrido: calle, depto, localidad, coordenadas y
+     * `place_id`.
+     *
+     * ⚠️ **Es lo que hasta ahora se tiraba.** La app manda los campos separados y además tiene
+     * el punto del autocompletado; el servidor pegaba todo en un texto y perdía el resto. Con
+     * eso, lo único que se podía ofrecer como «dirección reciente» era una tira de texto que
+     * para cotizar había que volver a geocodificar: una llamada a Google por cada sugerencia
+     * que el cliente toca, adivinando sobre un texto que ya fue ambiguo una vez.
+     *
+     * ⚠️ **El punto es opcional y la parada se escribe igual.** La app publicada no lo manda,
+     * y la calle y la localidad sí: esa parada queda sin coordenadas, que es un estado normal
+     * y permanente de la tabla. Que no entre un `place_id` sin coordenadas lo cuida
+     * `ParadaPedido::ponerElPunto()`, que es donde está esa regla para los tres caminos que
+     * escriben pedidos, y además un CHECK en la tabla.
+     *
+     * ⚠️ **La localidad es la que mandó la persona**, no una que el servidor haya verificado.
+     * Es la diferencia con la API de integración, que escribe en esta misma columna la que
+     * devolvió Google.
+     *
+     * Se asignan una por una, como el resto de lo que escribe este servicio: lo que entra es
+     * una lista escrita acá y no lo que venga en el cuerpo.
+     *
+     * @param  int  $orden  La posición en el recorrido: hoy 1 el origen y 2 el destino.
+     * @param  'origen'|'destino'  $extremo  El prefijo con que los nombra el cuerpo del alta.
+     * @param  array<string, mixed>  $datos  Ya validados.
+     */
+    protected static function ponerElExtremo(Pedido $pedido, int $orden, string $extremo, array $datos): void
+    {
+        $campo = 'direccion_'.$extremo.'_';
+
+        $lat = $datos[$campo.'lat'] ?? null;
+        $lon = $datos[$campo.'lon'] ?? null;
+        $placeId = $datos[$campo.'place_id'] ?? null;
+
+        $punto = new Ubicacion;
+        $punto->placeId = is_string($placeId) && $placeId !== '' ? $placeId : null;
+        $punto->lat = is_numeric($lat) ? (float) $lat : null;
+        $punto->lng = is_numeric($lon) ? (float) $lon : null;
+
+        $pedido->ponerLaParada(
+            $orden,
+            $datos[$campo.'calle_altura'],
+            $datos[$campo.'depto'] ?? null,
+            $datos[$campo.'localidad'],
+            $punto,
+        );
     }
 
     /**

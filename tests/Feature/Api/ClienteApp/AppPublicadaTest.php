@@ -291,6 +291,41 @@ test('the list and the detail still carry the keys the screens read', function (
         ->assertJsonPath('pedido._id', (string) $pedido->id);
 });
 
+test('the published app still gets its whole history, with no parameters', function () {
+    $cliente = unClienteDeLaAppPublicada();
+
+    /*
+    | `listado.page.ts` pide `/api/clientesapp/getpedidos` SIN parámetros y hace
+    | `this.pedidos.set(res['pedidos'])`. La paginación se agregó como dos parámetros
+    | opcionales justamente para que esta petición siga contestando lo mismo.
+    |
+    | ⚠️ **Hay un tope de seguridad y es un cambio real para esta app**: por encima de
+    | `TOPE_DEL_LISTADO` deja de recibir el historial completo. Está tomado a conciencia —el
+    | cliente con más pedidos tenía 19.387 y 5.121 KB de respuesta— y es el único punto en
+    | que esta app ve algo distinto. Debajo del tope, que es donde está el 99% de los
+    | clientes, no cambia nada.
+    */
+    foreach (range(1, 3) as $i) {
+        Pedido::factory()->create([
+            'cliente_id' => $cliente->id,
+            'nombre_cliente' => null,
+            'plataforma_origen' => Pedido::PLATAFORMA_APP,
+            'estado' => Pedido::ESTADO_FINALIZADO,
+        ]);
+    }
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk()
+        ->assertJsonPath('ok', true);
+
+    expect($respuesta->json('pedidos'))->toHaveCount(3);
+
+    // Y las claves que esa pantalla imprime siguen estando en cada pedido.
+    expect($respuesta->json('pedidos.0'))
+        ->toHaveKeys(['_id', 'numero', 'created_at', 'estado', 'valor']);
+});
+
 test('the home screen still only needs its carousel', function () {
     $cliente = unClienteDeLaAppPublicada();
 

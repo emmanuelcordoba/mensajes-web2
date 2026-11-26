@@ -104,15 +104,15 @@ function elFormularioDeAlta(array $cambios = []): array
 
 // -------------------------------------------------------------------- el listado
 
-test('the list brings his own orders, the last moved first', function () {
+test('the list brings his own orders, the newest first', function () {
     $cliente = unClienteConPedidos();
     $otro = unClienteConPedidos(['telefono' => '3810000000'], 'otro@example.test');
 
     $viejo = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
-    $viejo->forceFill(['updated_at' => Carbon::now()->subDays(3)])->save();
+    $viejo->forceFill(['created_at' => Carbon::now()->subDays(3)])->save();
 
     $nuevo = unPedidoDelCliente($cliente, Pedido::ESTADO_COTIZADO);
-    $nuevo->forceFill(['updated_at' => Carbon::now()])->save();
+    $nuevo->forceFill(['created_at' => Carbon::now()])->save();
 
     unPedidoDelCliente($otro, Pedido::ESTADO_COTIZADO);
 
@@ -124,6 +124,32 @@ test('the list brings his own orders, the last moved first', function () {
         ->and($respuesta->json('pedidos'))->toHaveCount(2)
         ->and($respuesta->json('pedidos.0._id'))->toBe((string) $nuevo->id)
         ->and($respuesta->json('pedidos.1._id'))->toBe((string) $viejo->id);
+});
+
+test('the order is by when it was ordered, not by when it was last touched', function () {
+    $cliente = unClienteConPedidos();
+
+    // ⚠️ Antes se ordenaba por `updated_at`, así que este pedido de hace tres días —que la
+    // central movió recién— saltaba arriba del de ayer. El cliente espera «mis últimos
+    // pedidos», no «lo último que alguien tocó».
+    $viejoYMovido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+    $viejoYMovido->forceFill([
+        'created_at' => Carbon::now()->subDays(3),
+        'updated_at' => Carbon::now(),
+    ])->save();
+
+    $nuevoYQuieto = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+    $nuevoYQuieto->forceFill([
+        'created_at' => Carbon::now()->subDay(),
+        'updated_at' => Carbon::now()->subDay(),
+    ])->save();
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos.0._id'))->toBe((string) $nuevoYQuieto->id)
+        ->and($respuesta->json('pedidos.1._id'))->toBe((string) $viejoYMovido->id);
 });
 
 test('the list carries the fields the screen prints and not the one who loaded it', function () {
@@ -154,6 +180,157 @@ test('the state travels as the word the screens compare against', function () {
         ->getJson('/api/clientesapp/getpedidos')
         ->assertOk()
         ->assertJsonPath('pedidos.0.estado', 'En curso');
+});
+
+// ------------------------------------------------------------------ la paginación
+
+/*
+| El listado devolvía TODOS los pedidos del cliente, siempre. Medido el 2026-11-26: el peor
+| cliente tiene 19.387 —seis años— y su respuesta pesaba 5.121 KB, que viajaban en cada
+| apertura de la pestaña y en cada pull-to-refresh. De esos 19.387, los accionables eran 2.
+|
+| ⚠️ Lo que estos tests cuidan sobre todo es que **sin parámetros siga contestando lo de
+| antes**: la app que está en los teléfonos no manda ninguno.
+*/
+
+/** Varios pedidos del cliente, el primero de la lista el más viejo. */
+function unosPedidos(Cliente $cliente, int $cuantos): array
+{
+    $pedidos = [];
+
+    foreach (range(1, $cuantos) as $i) {
+        $pedido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+        $pedido->forceFill(['created_at' => Carbon::now()->subMinutes($cuantos - $i)])->save();
+        $pedidos[] = $pedido;
+    }
+
+    return $pedidos;
+}
+
+test('without parameters it answers the whole history, like the published app expects', function () {
+    $cliente = unClienteConPedidos();
+    unosPedidos($cliente, 7);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos'))->toHaveCount(7)
+        // Y sin `hay_mas`, porque no hay páginas: pedirle otra no traería nada.
+        ->and($respuesta->json('hay_mas'))->toBeFalse();
+});
+
+test('with a limit it answers one page, the newest first', function () {
+    $cliente = unClienteConPedidos();
+    $pedidos = unosPedidos($cliente, 7);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=3')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos'))->toHaveCount(3)
+        ->and($respuesta->json('pedidos.0._id'))->toBe((string) $pedidos[6]->id)
+        ->and($respuesta->json('pedidos.2._id'))->toBe((string) $pedidos[4]->id)
+        ->and($respuesta->json('hay_mas'))->toBeTrue()
+        // El cursor de la próxima: el último que se llevó.
+        ->and($respuesta->json('proximo'))->toBe($pedidos[4]->id);
+});
+
+test('the cursor walks the whole history without repeating or skipping one', function () {
+    $cliente = unClienteConPedidos();
+    $pedidos = unosPedidos($cliente, 10);
+
+    $vistos = [];
+    $cursor = null;
+
+    // Se recorre entero de a tres, como lo haría el «Ver más» de la app.
+    for ($pagina = 0; $pagina < 10; $pagina++) {
+        $url = '/api/clientesapp/getpedidos?limite=3'.($cursor !== null ? '&antes_de='.$cursor : '');
+
+        $respuesta = $this->actingAs($cliente->user, 'sanctum')->getJson($url)->assertOk();
+
+        $ids = array_column($respuesta->json('pedidos'), '_id');
+
+        if ($ids === []) {
+            break;
+        }
+
+        $vistos = [...$vistos, ...$ids];
+        $cursor = $respuesta->json('proximo');
+    }
+
+    // ⚠️ Ni repetidos ni faltantes: es lo que un `OFFSET` no garantiza cuando entran pedidos
+    // nuevos mientras alguien avanza, y por eso esto es un cursor.
+    expect($vistos)->toHaveCount(10)
+        ->and(array_unique($vistos))->toHaveCount(10)
+        ->and($vistos)->toBe(array_map(
+            fn (Pedido $p): string => (string) $p->id,
+            array_reverse($pedidos),
+        ));
+});
+
+test('a new order while paging does not shift the pages', function () {
+    $cliente = unClienteConPedidos();
+    $pedidos = unosPedidos($cliente, 5);
+
+    $primera = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=2')
+        ->assertOk();
+
+    // Entra uno nuevo entre una página y la otra, que es lo normal en esta pantalla.
+    $recien = unPedidoDelCliente($cliente, Pedido::ESTADO_COTIZADO);
+    $recien->forceFill(['created_at' => Carbon::now()->addMinute()])->save();
+
+    $segunda = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=2&antes_de='.$primera->json('proximo'))
+        ->assertOk();
+
+    // Con OFFSET, el pedido nuevo correría todo un lugar y la segunda página repetiría el
+    // último de la primera. Con el cursor, sigue donde quedó.
+    expect(array_column($segunda->json('pedidos'), '_id'))->toBe([
+        (string) $pedidos[2]->id,
+        (string) $pedidos[1]->id,
+    ]);
+});
+
+test('a cursor that is not his does not move anything', function () {
+    $cliente = unClienteConPedidos();
+    $otro = unClienteConPedidos(['telefono' => '3810000000'], 'ajeno@example.test');
+
+    unosPedidos($cliente, 3);
+    $ajeno = unPedidoDelCliente($otro, Pedido::ESTADO_FINALIZADO);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=5&antes_de='.$ajeno->id)
+        ->assertOk();
+
+    // ⚠️ No da error a propósito: contestar 404 o 422 por un id ajeno diría si ese pedido
+    // existe, y los ids son correlativos. Se ignora y la página sale desde el principio.
+    expect($respuesta->json('pedidos'))->toHaveCount(3);
+});
+
+test('the limit has a ceiling, so it cannot be used to ask for everything again', function () {
+    $cliente = unClienteConPedidos();
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=999999')
+        ->assertStatus(422);
+
+    expect($respuesta->json('error'))->toHaveKey('limite');
+});
+
+test('the safety cap keeps the worst case from answering everything', function () {
+    $cliente = unClienteConPedidos();
+    unosPedidos($cliente, PedidoDelClienteApp::TOPE_DEL_LISTADO + 5);
+
+    // ⚠️ Es un cambio de comportamiento para los 22 clientes que pasan de mil pedidos, tomado
+    // a conciencia: lo que pierden es historial que esa pantalla no permite recorrer igual, y
+    // a cambio nadie manda 5 MB desde un teléfono que no podemos actualizar.
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos'))->toHaveCount(PedidoDelClienteApp::TOPE_DEL_LISTADO);
 });
 
 // ---------------------------------------------------------------------- el detalle

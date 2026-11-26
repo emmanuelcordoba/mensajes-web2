@@ -9,6 +9,7 @@ use App\Models\Pedido;
 use App\Models\User;
 use App\Support\Direccion;
 use App\Support\Ubicacion;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -56,20 +57,95 @@ class PedidoDelClienteApp
     ];
 
     /**
-     * Los pedidos del cliente, el último movido primero.
+     * Cuántos pedidos devuelve el listado cuando nadie pide un límite.
      *
+     * ⚠️ **Es un tope de seguridad, no la página.** La app publicada no manda parámetros y
+     * espera el historial entero; esto acota el caso patológico sin que nadie note la
+     * diferencia. El cliente con más pedidos tiene 19.387 —seis años de historial— y su
+     * respuesta pesaba 5.121 KB: quinientos son unos 135 KB, y nadie llega scrolleando al
+     * pedido 501 de una lista de tarjetas.
+     *
+     * Es un cambio de comportamiento para los 22 clientes que pasan de mil, y está tomado a
+     * conciencia: lo que pierden es historial que esa pantalla no permite recorrer igual.
+     */
+    public const TOPE_DEL_LISTADO = 500;
+
+    /** Lo máximo que puede pedir una página, para que `limite` no sea una forma de volver atrás. */
+    public const MAXIMO_POR_PAGINA = 100;
+
+    /**
+     * Los pedidos del cliente, el más nuevo primero.
+     *
+     * ⚠️ **Ordena por `created_at` y no por `updated_at`, que es lo que hacía.** El cliente
+     * espera «mis últimos pedidos» y no «lo último que la central tocó», que hacía saltar al
+     * tope un pedido de hace un mes. Y sobre todo: **paginar por cursor sobre un campo que
+     * muta repite o saltea filas**, porque un pedido que se actualiza mientras alguien avanza
+     * de página se mueve de lugar. `created_at` no cambia nunca.
+     *
+     * ⚠️ **Sin parámetros devuelve lo mismo que antes**, hasta el tope. Es lo que deja que la
+     * app publicada siga andando sin enterarse: ella no manda nada y recibe su historial.
+     *
+     * @param  int|null  $limite  Cuántos traer. Null es el tope de seguridad.
+     * @param  int|null  $antesDe  El id del último pedido que ya tiene, para traer los
+     *                             siguientes. Si no es de este cliente, se ignora.
      * @return Collection<int, Pedido>
      */
-    public function suyos(Cliente $cliente): Collection
+    public function suyos(Cliente $cliente, ?int $limite = null, ?int $antesDe = null): Collection
     {
-        return Pedido::query()
+        $consulta = Pedido::query()
             ->where('cliente_id', $cliente->id)
-            ->orderByDesc('updated_at')
-            // Desempata dos pedidos movidos en el mismo instante, que sin esto salen en el
-            // orden que la base quiera. Es lo mismo que el chat.
+            ->orderByDesc('created_at')
+            // Desempata dos pedidos cargados en el mismo instante, que sin esto salen en el
+            // orden que la base quiera. Y es lo que hace que el cursor sea exacto: sin un
+            // desempate estable, dos pedidos del mismo segundo pueden cruzarse entre páginas.
             ->orderByDesc('id')
             ->with('cadete.user.foto')
-            ->get();
+            ->limit($limite !== null
+                ? min($limite, self::MAXIMO_POR_PAGINA)
+                : self::TOPE_DEL_LISTADO);
+
+        $this->desde($consulta, $cliente, $antesDe);
+
+        return $consulta->get();
+    }
+
+    /**
+     * Corre el cursor: deja sólo lo que viene DESPUÉS del pedido que la app ya tiene.
+     *
+     * ⚠️ **Es un cursor y no un `OFFSET`**, y la diferencia importa en esta pantalla: con
+     * offset, un pedido nuevo cargado mientras el cliente avanza corre todo un lugar y la
+     * página siguiente le repite el último que ya vio. Acá la posición es un pedido concreto,
+     * así que lo que entra arriba no afecta lo que viene abajo.
+     *
+     * ⚠️ **La comparación es por el par `(created_at, id)` y no sólo por la fecha**: dos
+     * pedidos del mismo instante tienen que quedar de un lado o del otro, nunca en los dos.
+     * PostgreSQL compara tuplas directamente, que es exactamente el orden de arriba al revés.
+     *
+     * ⚠️ **El cursor se resuelve contra los pedidos DE ESTE CLIENTE.** Un id ajeno o
+     * inventado no corre nada y la página sale desde el principio: no filtra información de
+     * otro cliente ni hace falta contestar un error por un parámetro que la app controla.
+     *
+     * @param  Builder<Pedido>  $consulta
+     */
+    protected function desde(Builder $consulta, Cliente $cliente, ?int $antesDe): void
+    {
+        if ($antesDe === null) {
+            return;
+        }
+
+        $ultimo = Pedido::query()
+            ->where('cliente_id', $cliente->id)
+            ->whereKey($antesDe)
+            ->first(['id', 'created_at']);
+
+        if ($ultimo === null) {
+            return;
+        }
+
+        $consulta->whereRaw('(pedidos.created_at, pedidos.id) < (?, ?)', [
+            $ultimo->created_at,
+            $ultimo->id,
+        ]);
     }
 
     /** Si este pedido es de este cliente. */

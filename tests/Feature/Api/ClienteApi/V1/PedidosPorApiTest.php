@@ -673,6 +673,43 @@ test('a credential of another account does not open this one', function () {
     expect(Pedido::query()->sole()->user_id)->toBe($otra->id);
 });
 
+test('rotating a credential leaves the old token out, over HTTP', function () {
+    /*
+    | ⚠️ Que la fila vieja ya no esté lo fija el test del servicio; esto comprueba lo que de
+    | verdad le pasa al tercero que todavía tiene el token anterior en su configuración:
+    | **401 en la próxima llamada**. Es la mitad incómoda de rotar, y es lo que hay que
+    | avisarle antes de apretar el botón.
+    */
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+    $servicio = new CredencialDeIntegracion;
+
+    $vieja = $servicio->emitir($cuenta, 'Producción', [CredencialDeIntegracion::COTIZAR]);
+
+    test()->withToken($vieja->plainTextToken)
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertOk();
+
+    $nueva = $servicio->emitir($cuenta, 'Producción', [CredencialDeIntegracion::COTIZAR]);
+
+    /*
+    | ⚠️ **Sin esto la prueba pasa en verde y no comprueba nada.** En una prueba de feature
+    | las peticiones comparten la misma instancia de la aplicación, y el guard se queda con
+    | el usuario que resolvió en la primera: el token revocado seguía contestando 200 acá
+    | aunque su fila ya no existía. Verificado contra el servidor de verdad —con la
+    | credencial rotada, 401— antes de agregar esta línea, para no estar tapando un defecto.
+    */
+    app('auth')->forgetGuards();
+
+    test()->withToken($vieja->plainTextToken)
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertUnauthorized();
+
+    test()->withToken($nueva->plainTextToken)
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertOk();
+});
+
 test('without any credential there is no way in', function () {
     Http::fake();
 

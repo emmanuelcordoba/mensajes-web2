@@ -5,6 +5,7 @@ use App\Models\Configuracion;
 use App\Models\MovimientoCobranzaSaldo;
 use App\Models\Pedido;
 use App\Models\Rol;
+use App\Support\Monto;
 use Illuminate\Database\UniqueConstraintViolationException;
 
 /*
@@ -119,6 +120,43 @@ test('a load below the minimum is refused', function () {
 
     expect(MovimientoCobranzaSaldo::query()->count())->toBe(0)
         ->and($cadete->refresh()->cobranza_saldo)->toBe('0.00');
+});
+
+test('and one above what the column holds is refused too, not a 500', function () {
+    /*
+    | ⚠️ **Es el mismo hueco que tenían los montos de los pedidos** (API 2/7): el mínimo
+    | estaba y el máximo no, contra una columna `numeric(12,2)`. Un entero de catorce dígitos
+    | pasaba la validación, llegaba al insert y PostgreSQL contestaba «numeric field
+    | overflow»: una validación que falta disfrazada de servidor roto. El tope sale de la
+    | columna, no de un número escrito a mano. Ver `App\Support\Monto`.
+    */
+    configuracionDeSaldo();
+    $cadete = Cadete::factory()->porSaldo('0')->create();
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->from("/panel/cadetes/cobranzas/saldo/{$cadete->id}")
+        ->post("/panel/cadetes/cobranzas/saldo/{$cadete->id}/cargas", [
+            'monto' => Monto::maximoEntero() + 1,
+        ])
+        ->assertSessionHasErrors('monto');
+
+    expect(MovimientoCobranzaSaldo::query()->count())->toBe(0);
+});
+
+test('and the one right at the top is loaded', function () {
+    // La otra mitad: un tope de más deja volver el 500 y uno de menos rechaza plata que la
+    // columna aceptaba.
+    configuracionDeSaldo();
+    $cadete = Cadete::factory()->porSaldo('0')->create();
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->post("/panel/cadetes/cobranzas/saldo/{$cadete->id}/cargas", [
+            'monto' => Monto::maximoEntero(),
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect(MovimientoCobranzaSaldo::query()->sole()->monto)
+        ->toBe(Monto::maximoEntero().'.00');
 });
 
 test('a cadete who collects weekly cannot be loaded with balance', function () {

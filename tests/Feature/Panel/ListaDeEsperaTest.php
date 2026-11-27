@@ -11,6 +11,7 @@ use App\Models\MovimientoCobranzaSaldo;
 use App\Models\Pedido;
 use App\Models\Rol;
 use App\Support\MarcaDeImpresion;
+use App\Support\Monto;
 use Illuminate\Support\Facades\Queue;
 
 /*
@@ -296,6 +297,21 @@ test('the one who left the queue in the middle can still be given the order', fu
         // No pasó por el mostrador, así que no sale de ninguna cola ni se le cobra.
         ->and($afuera->fresh()->estado)->toBe(Cadete::ESTADO_INACTIVO);
 });
+
+test('an amount that does not fit the column is refused, not a 500', function (string $campo) {
+    // ⚠️ El tope estaba escrito a mano —`max:9999999999.99`— y ahora sale de la columna.
+    // Esto comprueba que el cambio no aflojó el techo. Ver `App\Support\Monto`.
+    $pedido = unPedidoEnEspera();
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->from('/panel')
+        ->patch("/panel/pedidos/{$pedido->id}/asignacion", loQueMandaElModal([
+            $campo => bcadd(Monto::maximo(), '0.01', 2),
+        ]))
+        ->assertSessionHasErrors($campo);
+
+    expect($pedido->fresh()->estado)->toBe(Pedido::ESTADO_SIN_ASIGNAR);
+})->with(['valor', 'garantia']);
 
 test('a cadete taken from the counter finishes the order and leaves the queue', function () {
     // ⚠️ `activo-web` quiere decir que está en el mostrador: se lleva el pedido en la mano,

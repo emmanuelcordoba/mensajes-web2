@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Panel;
 
+use App\Concerns\MontoValidationRules;
 use App\Models\Cadete;
 use App\Models\Cliente;
 use App\Models\Rol;
@@ -32,6 +33,8 @@ use Illuminate\Validation\Validator;
  */
 class GuardarPedidoRequest extends FormRequest
 {
+    use MontoValidationRules;
+
     /** La autorización la hace la política, desde el controlador. */
     public function authorize(): bool
     {
@@ -65,10 +68,13 @@ class GuardarPedidoRequest extends FormRequest
             'telefono' => ['nullable', 'string', 'max:20'],
             'detalle' => ['nullable', 'string', 'max:1000'],
             'retorno_origen' => ['boolean'],
-            'garantia' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
+            // ⚠️ Los dos topes salen de la columna y no de un literal: decían
+            // `max:9999999999.99` a mano. Ver `Support\Monto`. Y acá la garantía usa el tope
+            // de la columna y no el de la tarifa, porque el precio lo escribe el operador.
+            'garantia' => ['nullable', 'numeric', 'min:0', $this->topeDelMonto()],
 
             // El precio lo pone la central, y para ella es obligatorio.
-            'valor' => $comercio ? ['prohibited'] : ['required', 'numeric', 'min:0', 'max:9999999999.99'],
+            'valor' => $comercio ? ['prohibited'] : ['required', 'numeric', 'min:0', $this->topeDelMonto()],
 
             'cadete_id' => $comercio ? ['prohibited'] : ['nullable', 'integer', 'exists:cadetes,id'],
         ];

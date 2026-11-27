@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api\ClienteApi\V1;
 
+use App\Concerns\MontoValidationRules;
 use App\Support\Ubicacion;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
@@ -27,6 +28,8 @@ use Illuminate\Validation\Rule;
  */
 abstract class PeticionDeLaApi extends FormRequest
 {
+    use MontoValidationRules;
+
     /** El token y el rol los exige la ruta. */
     public function authorize(): bool
     {

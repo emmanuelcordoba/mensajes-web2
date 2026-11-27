@@ -5,6 +5,7 @@ use App\Models\MontoSemanal;
 use App\Models\MotivoBloqueo;
 use App\Models\Rol;
 use App\Models\User;
+use App\Support\Monto;
 
 /*
 | La cobranza semanal.
@@ -143,6 +144,36 @@ test('registering a payment discounts it from the debt, with its cents', functio
         ->and($cadete->monto_pagado_tickets)->toBe('120.00')
         ->and($cadete->monto_deuda)->toBe('279.50');
 });
+
+test('a payment above what the column holds is refused, not a 500', function (string $campo) {
+    /*
+    | ⚠️ **El mismo hueco que los montos de los pedidos** (API 2/7): `numeric|min:0` sin
+    | `max`, contra `cobranza_saldo_movimientos.monto`, que es `numeric(12,2)`. Un monto de
+    | catorce dígitos pasaba la validación, llegaba al insert y PostgreSQL lo rechazaba con
+    | «numeric field overflow». El tope sale de la columna. Ver `App\Support\Monto`.
+    */
+    lasCuotasGenerales();
+    $cadete = unCadeteSemanal([
+        'fecha_inicio' => today(),
+        'fecha_vencimiento' => today()->addWeek(),
+        'monto_semanal' => '1000.00',
+        'monto_pagado_efectivo' => '0.00',
+        'monto_pagado_tickets' => '0.00',
+        'monto_deuda' => '1000.00',
+    ]);
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->from("/panel/cadetes/cobranzas/semanal/{$cadete->id}")
+        ->post("/panel/cadetes/cobranzas/semanal/{$cadete->id}/pagos", [
+            'fecha_vencimiento' => today()->addWeek()->toDateString(),
+            'monto_efectivo' => '0',
+            'monto_tickets' => '0',
+            $campo => bcadd(Monto::maximo(), '0.01', 2),
+        ])
+        ->assertSessionHasErrors($campo);
+
+    expect($cadete->refresh()->monto_deuda)->toBe('1000.00');
+})->with(['monto_efectivo', 'monto_tickets']);
 
 test('the fee used for the debt is the stored one, not the one in the body', function () {
     // ⚠️ Es PANEL-9, ya arreglado en el sistema viejo: el formulario mandaba

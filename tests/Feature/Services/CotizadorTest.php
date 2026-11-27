@@ -2,6 +2,7 @@
 
 use App\Models\Configuracion;
 use App\Services\Cotizador;
+use App\Support\Monto;
 
 /*
 | La tarifa.
@@ -118,4 +119,70 @@ test('las cuentas no pasan por punto flotante', function () {
         ->update(['valor' => '1000.005']);
 
     expect((new Cotizador)->cotizar(7000))->toBe('7000.04');
+});
+
+// ------------------------------------------------- hasta cuánta plata se acepta
+
+/*
+| El techo de la garantía.
+|
+| ⚠️ **No es el de la columna.** La garantía entra en `pedidos.garantia` pero además SUMA al
+| precio, así que una garantía que entra en su columna puede producir un `pedidos.valor` que
+| no: ahí estaba el 500. Con los valores de producción el techo acaba siendo el de la columna
+| y no recorta nada; lo que estas pruebas fijan es que recorte solo cuando la tarifa se
+| vuelve cara, y que el número cumpla su propiedad y no que sea tal número.
+*/
+
+test('con la tarifa de producción el techo es el de la columna', function () {
+    expect(Cotizador::garantiaMaxima())->toBe(Monto::maximo());
+});
+
+test('y con un adicional caro el techo baja hasta que el precio entra en la columna', function () {
+    // Un adicional desproporcionado: 2.000 por cada mil de garantía cobra el doble de lo que
+    // el cadete lleva, así que la garantía no puede pasar de la mitad de la columna.
+    Configuracion::query()->where('nombre', 'COSTO_GARANTIA')->update(['valor' => '2000']);
+
+    $tope = Cotizador::garantiaMaxima();
+
+    expect(bccomp($tope, Monto::maximo(), 2))->toBe(-1);
+
+    // ⚠️ Y acá está lo que de verdad importa: el precio de un viaje con el tope justo todavía
+    // entra en la columna. Es la propiedad que el número tiene que cumplir.
+    expect(bccomp((new Cotizador)->cotizar(3000, true, $tope), Monto::maximo(), 2))
+        ->toBeLessThanOrEqual(0);
+});
+
+test('y un mil más que el techo ya se sale', function () {
+    // El techo es el ÚLTIMO que entra, no el primero que no: si fuera de más, el 500 vuelve.
+    // La tarifa cuenta miles ENTEROS, así que el techo cae en el último centavo de su mil y
+    // para que el precio cambie hay que pasar al mil siguiente.
+    Configuracion::query()->where('nombre', 'COSTO_GARANTIA')->update(['valor' => '2000']);
+
+    $unMilMas = bcadd(Cotizador::garantiaMaxima(), '0.01', 2);
+
+    expect(bccomp((new Cotizador)->cotizar(3000, true, $unMilMas), Monto::maximo(), 2))->toBe(1);
+});
+
+test('sin COSTO_GARANTIA el techo es el de la columna y no explota', function () {
+    /*
+    | ⚠️ Esto corre en la VALIDACIÓN de cada petición. El resto del `Cotizador` frena a
+    | propósito cuando falta una clave, pero tirar acá convertiría una configuración ausente
+    | en un 500 para todo el que pida algo, incluso sin mandar un peso. El cálculo sigue
+    | frenando igual —lo fija la prueba de más arriba—, así que nada queda tapado.
+    */
+    Configuracion::query()->where('nombre', 'COSTO_GARANTIA')->delete();
+
+    expect(Cotizador::garantiaMaxima())->toBe(Monto::maximo());
+});
+
+test('y sin COSTO_MINIMO tampoco', function () {
+    Configuracion::query()->where('nombre', 'COSTO_MINIMO')->delete();
+
+    expect(Cotizador::garantiaMaxima())->toBe(Monto::maximo());
+});
+
+test('un adicional de cero no acota nada', function () {
+    Configuracion::query()->where('nombre', 'COSTO_GARANTIA')->update(['valor' => '0']);
+
+    expect(Cotizador::garantiaMaxima())->toBe(Monto::maximo());
 });

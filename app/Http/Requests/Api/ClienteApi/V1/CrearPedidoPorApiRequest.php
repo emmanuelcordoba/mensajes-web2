@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests\Api\ClienteApi\V1;
 
+use App\Services\Cotizador;
+
 /**
  * Lo que hace falta para dar de alta un pedido por la API.
  *
@@ -30,7 +32,7 @@ class CrearPedidoPorApiRequest extends PeticionDeLaApi
             'aclaracion_adicional' => ['nullable', 'string', 'max:1000'],
             'gastronomia' => ['nullable', 'boolean'],
             'retorno_origen' => ['nullable', 'boolean'],
-            'envia_dinero_monto' => ['nullable', 'numeric', 'min:1'],
+            'envia_dinero_monto' => ['nullable', 'numeric', 'min:1', $this->topeDeLaGarantia()],
         ];
     }
 
@@ -43,6 +45,7 @@ class CrearPedidoPorApiRequest extends PeticionDeLaApi
             ...$this->mensajesDeUbicacion(),
             'origen.required' => 'El campo origen es obligatorio: es de quién sale el envío.',
             'destino.required' => 'El campo destino es obligatorio: es quién recibe el envío.',
+            ...$this->mensajeDelTope('envia_dinero_monto', Cotizador::garantiaMaxima()),
         ];
     }
 

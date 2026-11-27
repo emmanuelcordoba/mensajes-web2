@@ -9,8 +9,10 @@ use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
 use App\Models\UserFoto;
+use App\Services\Cotizador;
 use App\Services\FotosDePerfil;
 use App\Services\PedidoDelClienteApp;
+use App\Support\Monto;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 
@@ -639,6 +641,73 @@ test('the errors name the fields the way the person sees them', function () {
         ->assertStatus(422);
 
     expect($respuesta->json('error.direccion_destino_calle_altura.0'))->toContain('calle y altura (B)');
+});
+
+// ------------------------------------------------- hasta cuánta plata (v2, API 2/7)
+
+/*
+| Los tres montos del alta: el `costo`, la plata que lleva el cadete y el valor declarado.
+|
+| ⚠️ **Los tres se validaban `numeric|min:…` sin `max`**, y las tres columnas son
+| `numeric(12,2)`: un monto de catorce dígitos pasaba la validación, llegaba al insert y
+| PostgreSQL lo rechazaba con «numeric field overflow». Un 500 que era una validación que
+| faltaba.
+|
+| ⚠️ **Y acá pega más fuerte que en la API de integración, porque el `costo` lo manda el
+| teléfono y el servidor se lo cree** (COT-1): es el precio, entrando por la misma puerta sin
+| techo. Ver `App\Support\Monto`.
+*/
+
+test('ninguno de los tres montos puede pasar de lo que entra en la columna', function (string $campo) {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+    $pasado = bcadd(Monto::maximo(), '0.01', 2);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([$campo => $pasado]))
+        ->assertStatus(422);
+
+    expect($respuesta->json('error.'.$campo.'.0'))
+        // El mensaje dice la cifra, porque un «demasiado grande» sin número no se puede
+        // corregir: `lang/es/validation.php` no traduce `max` y sin esto venía en inglés.
+        ->toContain(Monto::comoTexto(Monto::maximo()))
+        ->and(Pedido::query()->count())->toBe(0);
+})->with(['costo', 'envia_dinero_monto', 'valor_declarado']);
+
+test('y el del borde justo se guarda, con el precio que la columna aguanta', function () {
+    // ⚠️ La otra mitad: un tope de más deja volver el 500 y un tope de menos rechaza plata
+    // que la columna aceptaba. El valor del borde tiene que entrar.
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'costo' => Monto::maximo(),
+            'envia_dinero_monto' => Cotizador::garantiaMaxima(),
+            'valor_declarado' => Monto::maximo(),
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->valor)->toBe(Monto::maximo())
+        ->and($pedido->garantia)->toBe(Cotizador::garantiaMaxima())
+        ->and($pedido->valor_declarado)->toBe(Monto::maximo());
+});
+
+test('la cotización tampoco acepta una garantía sin techo', function () {
+    // Sin esto contestaba 200 con un precio que después el alta no podía guardar. Cotizar lo
+    // que no se puede dar de alta no es una cotización.
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+    $pasado = bcadd(Cotizador::garantiaMaxima(), '0.01', 2);
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/v2/clientesapp/pedidos/cotizar?distancia=3000&retorno_origen=0&envia_dinero_monto='.$pasado)
+        ->assertStatus(422);
 });
 
 // --------------------------------------------------- el punto de cada extremo (v2)

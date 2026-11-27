@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Api\ClienteApp\V2;
 
 use App\Http\Requests\Api\ClienteApp\V1\PeticionDeLaApp;
+use App\Services\Cotizador;
 
 /**
  * El pedido que el cliente carga desde la app.
@@ -55,13 +56,18 @@ class CrearPedidoRequest extends PeticionDeLaApp
             ...self::elPunto('origen'),
             ...self::elPunto('destino'),
 
-            'costo' => ['required', 'numeric', 'min:0'],
+            // ⚠️ El `costo` lo manda el teléfono y el servidor se lo cree (COT-1), así que el
+            // tope de la columna es lo único que hay entre un número de catorce dígitos y el
+            // insert. En la API el costo no se recibe y este riesgo no existe.
+            'costo' => ['required', 'numeric', 'min:0', $this->topeDelMonto()],
             'tipo_paquete' => ['required', 'string', 'max:255'],
             'peso_paquete' => ['required', 'string', 'max:255'],
             'retorno_origen' => ['required', 'boolean'],
 
-            'envia_dinero_monto' => ['nullable', 'numeric', 'min:1'],
-            'valor_declarado' => ['nullable', 'numeric', 'min:1'],
+            // La garantía mueve el precio; el valor declarado sólo se guarda. Por eso los
+            // dos topes son distintos. Ver `Cotizador::garantiaMaxima()`.
+            'envia_dinero_monto' => ['nullable', 'numeric', 'min:1', $this->topeDeLaGarantia()],
+            'valor_declarado' => ['nullable', 'numeric', 'min:1', $this->topeDelMonto()],
 
             'telefono' => ['required', 'string', 'max:255'],
             'detalle' => ['nullable', 'string', 'max:255'],
@@ -104,6 +110,24 @@ class CrearPedidoRequest extends PeticionDeLaApp
                 'between:-180,180',
                 'required_with:'.$campo.'lat,'.$campo.'place_id',
             ],
+        ];
+    }
+
+    /**
+     * Los mensajes de los topes, que son los únicos que esta petición escribe.
+     *
+     * ⚠️ El resto cae en los textos de Laravel a propósito —`lang/es/validation.php` está
+     * incompleto desde el corte—, pero estos tres tienen que decir la cifra: un «el monto es
+     * demasiado grande» sin el número deja a la persona probando a ver dónde está el límite.
+     *
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            ...$this->mensajeDelTope('costo'),
+            ...$this->mensajeDelTope('valor_declarado'),
+            ...$this->mensajeDelTope('envia_dinero_monto', Cotizador::garantiaMaxima()),
         ];
     }
 

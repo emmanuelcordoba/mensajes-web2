@@ -6,8 +6,10 @@ use App\Models\LogEstadoPedido;
 use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
+use App\Services\Cotizador;
 use App\Services\CredencialDeIntegracion;
 use App\Services\GoogleMaps;
+use App\Support\Monto;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
@@ -718,6 +720,74 @@ test('without any credential there is no way in', function () {
     test()->withToken('1|nodeberiaservir')
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertUnauthorized();
+});
+
+// ------------------------------------------------------------ hasta cuánta plata
+
+/*
+| El techo de `envia_dinero_monto`.
+|
+| ⚠️ **Medido el 2026-11-26 ejecutando los endpoints**: con `envia_dinero_monto:
+| 99999999999999` el alta contestaba **500** —`SQLSTATE[22003]: numeric field overflow`, y
+| con `APP_DEBUG` prendido el cuerpo traía el host, la base y el SQL del insert— y la
+| cotización contestaba **200 con un costo de catorce dígitos**. La misma entrada, dos
+| respuestas y ninguna correcta. Ver `App\Support\Monto` y `Cotizador::garantiaMaxima()`.
+*/
+
+test('un monto que no entra en la columna es 422 y no 500', function () {
+    Http::fake();
+
+    $pasado = bcadd(Cotizador::garantiaMaxima(), '0.01', 2);
+
+    $respuesta = conCredencial()
+        ->postJson('/api/clientesapi/pedidos', elAlta(['envia_dinero_monto' => $pasado]))
+        ->assertStatus(422);
+
+    expect($respuesta->json('code'))->toBe(422)
+        // El mensaje dice el máximo: sin la cifra, el que integra prueba a ver dónde está.
+        ->and($respuesta->json('error.envia_dinero_monto.0'))
+        ->toContain(Monto::comoTexto(Cotizador::garantiaMaxima()))
+        ->and(Pedido::query()->count())->toBe(0);
+
+    // Y no se gastó una llamada a Google en algo que ya se sabía que no iba a entrar.
+    Http::assertNothingSent();
+});
+
+test('y en la cotización también, que antes contestaba un precio de catorce dígitos', function () {
+    Http::fake();
+
+    $pasado = bcadd(Cotizador::garantiaMaxima(), '0.01', 2);
+
+    $respuesta = conCredencial()
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje(['envia_dinero_monto' => $pasado]))
+        ->assertStatus(422);
+
+    expect($respuesta->json('error.envia_dinero_monto.0'))->toBeString();
+
+    Http::assertNothingSent();
+});
+
+test('el techo es el último que entra, y un pedido con el techo justo se guarda', function () {
+    /*
+    | ⚠️ Es la mitad que una prueba de «rechaza lo grande» no cubre: un tope de más deja
+    | volver el 500, y un tope de menos rechaza plata que la columna aceptaba sin que nadie
+    | se dé cuenta. Acá el valor del borde entra, se guarda y el precio también entra.
+    */
+    googleContesta();
+
+    $respuesta = conCredencial()
+        ->postJson('/api/clientesapi/pedidos', elAlta([
+            'envia_dinero_monto' => Cotizador::garantiaMaxima(),
+        ]))
+        ->assertOk();
+
+    expect($respuesta->json('ok'))->toBeTrue();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->garantia)->toBe(Cotizador::garantiaMaxima())
+        ->and(bccomp(Pedido::comoMonto($pedido->valor), Monto::maximo(), 2))
+        ->toBeLessThanOrEqual(0);
 });
 
 // ------------------------------------------------------------------- la puerta

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api\ClienteApp\V1;
 
+use App\Concerns\MontoValidationRules;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -17,6 +18,8 @@ use Illuminate\Http\Exceptions\HttpResponseException;
  */
 abstract class PeticionDeLaApp extends FormRequest
 {
+    use MontoValidationRules;
+
     /** El token y el rol los exige la ruta; acá no hay nada más que autorizar. */
     public function authorize(): bool
     {

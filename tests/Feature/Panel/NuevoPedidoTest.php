@@ -9,6 +9,8 @@ use App\Models\MovimientoCobranzaSaldo;
 use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
+use App\Services\Cotizador;
+use App\Support\Monto;
 use Illuminate\Support\Facades\Queue;
 
 /*
@@ -142,6 +144,33 @@ test('the office has to put a price', function () {
     $this->actingAs(usuarioCon(Rol::EMPLEADO))
         ->post('/panel/pedidos', ['direccion' => 'Balcarce 100'])
         ->assertSessionHasErrors('valor');
+});
+
+test('and a price that does not fit the column is refused, not a 500', function (string $campo) {
+    /*
+    | ⚠️ El tope estaba, pero escrito a mano: `max:9999999999.99` repetido en cuatro lugares
+    | del panel. Ahora sale de la columna (`App\Support\Monto`), y esto comprueba que el
+    | cambio no aflojó el techo. Un literal que se desincroniza de la columna no hace fallar
+    | una prueba: hace fallar un pedido.
+    */
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->post('/panel/pedidos', loQueMandaElAlta([
+            $campo => bcadd(Monto::maximo(), '0.01', 2),
+        ]))
+        ->assertSessionHasErrors($campo);
+
+    expect(Pedido::query()->count())->toBe(0);
+})->with(['valor', 'garantia']);
+
+test('and the price right at the top is saved', function () {
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->post('/panel/pedidos', loQueMandaElAlta([
+            'valor' => Monto::maximo(),
+            'garantia' => Monto::maximo(),
+        ]))
+        ->assertSessionHasNoErrors();
+
+    expect(Pedido::query()->sole()->valor)->toBe(Monto::maximo());
 });
 
 // -------------------------------------------------------------------------- de quién es
@@ -485,7 +514,9 @@ test('after loading an order the screen can print it, and only then', function (
 
 // ------------------------------------------------------------------------- la tarifa
 
-test('the tariff route answers what the trip costs', function () {
+/** Las seis configuraciones de la tarifa, con los valores de producción. */
+function laTarifaDelPanel(): void
+{
     foreach ([
         'COSTO_MINIMO' => '3000',
         'COSTO_POR_KM' => '900',
@@ -499,6 +530,10 @@ test('the tariff route answers what the trip costs', function () {
             ['titulo' => $nombre, 'tipo' => 'numero', 'valor' => $valor],
         );
     }
+}
+
+test('the tariff route answers what the trip costs', function () {
+    laTarifaDelPanel();
 
     $this->actingAs(usuarioCon(Rol::EMPLEADO))
         ->getJson('/panel/tarifa?distancia=7000&retorno_origen=1')
@@ -509,6 +544,18 @@ test('the tariff route answers what the trip costs', function () {
 test('the tariff route refuses a distance that is not a number', function () {
     $this->actingAs(usuarioCon(Rol::EMPLEADO))
         ->getJson('/panel/tarifa?distancia=lejos&retorno_origen=0')
+        ->assertStatus(422);
+});
+
+test('and a guarantee whose price would not fit the column', function () {
+    // ⚠️ Cotizar un precio que después el alta no puede guardar no es una cotización. El
+    // tope sale de la columna y de lo que la tarifa suma encima: `Cotizador::garantiaMaxima()`.
+    laTarifaDelPanel();
+
+    $pasado = bcadd(Cotizador::garantiaMaxima(), '0.01', 2);
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->getJson('/panel/tarifa?distancia=7000&retorno_origen=1&garantia='.$pasado)
         ->assertStatus(422);
 });
 

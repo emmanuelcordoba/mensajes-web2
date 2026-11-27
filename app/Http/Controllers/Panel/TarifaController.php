@@ -32,7 +32,10 @@ class TarifaController extends Controller
         $datos = $request->validate([
             'distancia' => ['required', 'integer', 'min:0', 'max:1000000'],
             'retorno_origen' => ['required', 'boolean'],
-            'garantia' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
+            // ⚠️ El tope sale de la columna y de lo que la tarifa le suma encima, no de un
+            // número escrito acá: decía `max:9999999999.99` a mano, y un literal se
+            // desincroniza de `pedidos.valor` sin que nadie se entere. Ver `Support\Monto`.
+            'garantia' => ['nullable', 'numeric', 'min:0', 'max:'.Cotizador::garantiaMaxima()],
         ]);
 
         return [

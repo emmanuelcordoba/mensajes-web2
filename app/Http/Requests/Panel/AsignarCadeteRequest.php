@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Panel;
 
+use App\Concerns\MontoValidationRules;
 use App\Models\Cadete;
 use App\Services\AsignacionDeCadete;
 use Illuminate\Foundation\Http\FormRequest;
@@ -19,6 +20,8 @@ use Illuminate\Validation\Validator;
  */
 class AsignarCadeteRequest extends FormRequest
 {
+    use MontoValidationRules;
+
     /**
      * @return array<string, array<int, string>>
      */
@@ -28,13 +31,15 @@ class AsignarCadeteRequest extends FormRequest
             // Las dos que el sistema viejo sí exige. Un pedido sin dirección no se puede
             // entregar, y uno sin precio asignado a un cadete de saldo le cobra cero.
             'direccion' => ['required', 'string', 'max:255'],
-            'valor' => ['required', 'numeric', 'min:0', 'max:9999999999.99'],
+            'valor' => ['required', 'numeric', 'min:0', $this->topeDelMonto()],
 
             'destino' => ['nullable', 'string', 'max:255'],
             'responsable' => ['nullable', 'string', 'max:255'],
             'telefono' => ['nullable', 'string', 'max:20'],
             'detalle' => ['nullable', 'string', 'max:1000'],
-            'garantia' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
+            // ⚠️ Acá la garantía usa el tope de la columna y no el de la tarifa: el precio lo
+            // escribe el operador, no lo recalcula el `Cotizador`.
+            'garantia' => ['nullable', 'numeric', 'min:0', $this->topeDelMonto()],
             'retorno_origen' => ['boolean'],
 
             'cadete_id' => ['nullable', 'integer', 'exists:cadetes,id'],

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Panel;
 
+use App\Concerns\MontoValidationRules;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -14,6 +15,8 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 class RegistrarPagoRequest extends FormRequest
 {
+    use MontoValidationRules;
+
     /** La autorización la hace la política, desde el controlador. */
     public function authorize(): bool
     {
@@ -31,8 +34,23 @@ class RegistrarPagoRequest extends FormRequest
                 'date',
                 'before_or_equal:'.now()->addYear()->toDateString(),
             ],
-            'monto_efectivo' => ['required', 'numeric', 'min:0'],
-            'monto_tickets' => ['required', 'numeric', 'min:0'],
+            // ⚠️ **Tenían el mismo hueco que los montos de los pedidos**: `numeric|min:0` sin
+            // `max`, contra `cobranza_saldo_movimientos.monto`, que es `numeric(12,2)`. Un
+            // monto de catorce dígitos pasaba la validación y moría en el insert con un 500.
+            // Ver `Support\Monto`.
+            'monto_efectivo' => ['required', 'numeric', 'min:0', $this->topeDelMonto()],
+            'monto_tickets' => ['required', 'numeric', 'min:0', $this->topeDelMonto()],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            ...$this->mensajeDelTope('monto_efectivo'),
+            ...$this->mensajeDelTope('monto_tickets'),
         ];
     }
 

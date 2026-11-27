@@ -6,8 +6,11 @@ use App\Models\LogEstadoPedido;
 use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
+use App\Services\CredencialDeIntegracion;
 use App\Services\GoogleMaps;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Route;
+use Tests\TestCase;
 
 /*
 | La API de integración: un tercero cotiza un viaje y da de alta un pedido.
@@ -27,6 +30,26 @@ function unaCuentaDeApi(): User
     $rol = Rol::query()->firstOrCreate(['rol' => Rol::CLIENTE_API], ['display_rol' => 'Cliente API']);
 
     return User::factory()->create(['rol_id' => $rol->id, 'email' => 'integracion@example.test']);
+}
+
+/**
+ * Una peticion ya autenticada con una credencial de verdad.
+ *
+ * ⚠️ **Y no con `actingAs(..., 'sanctum')`, que es lo que hacia.** El middleware de
+ * permisos de Sanctum exige un token real: `actingAs` con el guard sanctum no deja
+ * ninguno —`currentAccessToken()` es null— y la peticion muere en 401 antes de llegar al
+ * controlador. Usar la credencial de verdad ademas ejercita lo que un tercero va a usar.
+ *
+ * @param  list<string>|null  $permisos  Null son todos los que existen.
+ */
+function conCredencial(?User $cuenta = null, ?array $permisos = null): TestCase
+{
+    $cuenta ??= unaCuentaDeApi();
+    $permisos ??= array_keys(CredencialDeIntegracion::PERMISOS);
+
+    $credencial = (new CredencialDeIntegracion)->emitir($cuenta, 'Pruebas', $permisos);
+
+    return test()->withToken($credencial->plainTextToken);
 }
 
 function laTarifaDeLaApi(): void
@@ -134,7 +157,7 @@ beforeEach(function () {
 test('a trip is quoted with the distance Google measured', function () {
     googleContesta(ruta: unaRuta(3_000));
 
-    $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    $respuesta = conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertOk();
 
@@ -150,11 +173,13 @@ test('the quote uses the same tariff as everything else', function () {
 
     $cuenta = unaCuentaDeApi();
 
-    $simple = $this->actingAs($cuenta, 'sanctum')
+    $peticion = conCredencial($cuenta);
+
+    $simple = $peticion
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->json('costo');
 
-    $conRetorno = $this->actingAs($cuenta, 'sanctum')
+    $conRetorno = $peticion
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje(['retorno_origen' => true]))
         ->json('costo');
 
@@ -166,7 +191,7 @@ test('a trip costs three calls to Google, and that is why', function () {
     // localidad, y eso sólo viene en los `address_components` del Geocoding API.
     googleContesta();
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertOk();
 
@@ -176,7 +201,7 @@ test('a trip costs three calls to Google, and that is why', function () {
 test('coordinates are still reverse geocoded, because coverage needs the locality', function () {
     googleContesta();
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', [
             'origen_lat' => -26.83,
             'origen_lng' => -65.2,
@@ -197,7 +222,7 @@ test('the language is pinned, because coverage compares the province by name', f
     // diferencia de texto.
     googleContesta();
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertOk();
 
@@ -210,7 +235,7 @@ test('the language is pinned, because coverage compares the province by name', f
 test('each refusal says what to fix', function (array $falso, string $esperado) {
     Http::fake($falso);
 
-    $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    $respuesta = conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(422);
 
@@ -244,7 +269,7 @@ test('an address in another locality is refused even when both are covered', fun
         GoogleMaps::DIRECTIONS.'*' => Http::response(unaRuta()),
     ]);
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(422);
 });
@@ -255,7 +280,7 @@ test('a locality outside the coverage never reaches the network', function () {
     // necesita.
     Http::fake();
 
-    $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    $respuesta = conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje(['localidad_origen' => 'La Cocha']))
         ->assertStatus(422);
 
@@ -267,7 +292,7 @@ test('a locality outside the coverage never reaches the network', function () {
 test('without an address and without coordinates it says how to send one', function () {
     Http::fake();
 
-    $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    $respuesta = conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', ['direccion_destino' => 'Muñecas 500', 'localidad_destino' => 'Yerba Buena'])
         ->assertStatus(422);
 
@@ -278,7 +303,7 @@ test('without an address and without coordinates it says how to send one', funct
 test('an address without its locality is refused', function () {
     Http::fake();
 
-    $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    $respuesta = conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje(['localidad_origen' => null]))
         ->assertStatus(422);
 
@@ -291,7 +316,7 @@ test('no route between the two points is not a price of zero', function () {
         GoogleMaps::DIRECTIONS.'*' => Http::response(['status' => 'ZERO_RESULTS', 'routes' => []]),
     ]);
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(422)
         ->assertJsonPath('error', 'No se encontró una ruta entre las dos direcciones.');
@@ -302,7 +327,7 @@ test('no route between the two points is not a price of zero', function () {
 test('quoting answers 503 when the map service is down, because there is nothing to fall back to', function () {
     Http::fake(fn () => throw new RuntimeException('se cortó la red'));
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(503)
         ->assertJsonPath('error', 'El servicio de cotización no está disponible en este momento.');
@@ -314,7 +339,7 @@ test('without any key nothing goes out, and it is reported as unavailable', func
     config(['services.google.maps_servidor' => null]);
     Http::fake();
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(503);
 
@@ -371,7 +396,7 @@ test('the order is still created when the map service is down, without a price',
     // servicio en vez de cortarlo, y por eso acá no hay 503.
     Http::fake(fn () => throw new RuntimeException('se cortó la red'));
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
@@ -388,7 +413,7 @@ test('the order is still created when the map service is down, without a price',
 test('the order is created already quoted, and in the waiting list', function () {
     googleContesta(ruta: unaRuta(3_000));
 
-    $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    $respuesta = conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
@@ -411,7 +436,7 @@ test('the order is created already quoted, and in the waiting list', function ()
 test('the two people land in the two columns whose names do not say so', function () {
     googleContesta();
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
@@ -430,7 +455,7 @@ test('a cost sent by the consumer is ignored', function () {
     // del teléfono y lo guarda sin contrastarlo (COT-1).
     googleContesta(ruta: unaRuta(3_000));
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta(['costo' => '1']))
         ->assertOk();
 
@@ -444,7 +469,7 @@ test('nothing is created when the address does not serve', function () {
         GoogleMaps::GEOCODING.'*' => Http::response(unaGeocodificacion(provincia: 'Salta')),
     ]);
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertStatus(422);
 
@@ -456,7 +481,7 @@ test('an order by coordinates stores the address Google returned', function () {
     googleContesta(origen: unaGeocodificacion(direccion: 'Av. Aconquija 1200, Yerba Buena, Tucumán'),
         destino: unaGeocodificacion());
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', [
             'origen' => 'Un comercio',
             'destino' => 'Alguien',
@@ -479,7 +504,7 @@ test('the order keeps the point the quote already resolved, for free', function 
         destino: unaGeocodificacion(),
     );
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta([
             'localidad_origen' => 'Yerba Buena',
             'direccion_origen' => 'Av. Aconquija 1200',
@@ -508,7 +533,7 @@ test('the order keeps the point the quote already resolved, for free', function 
 test('an order by coordinates keeps the coordinates and no place id', function () {
     googleContesta();
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', [
             'origen' => 'Un comercio',
             'destino' => 'Alguien',
@@ -536,7 +561,7 @@ test('an order created while the map was down gets no stops at all', function ()
 
     // El alta no se pierde —eso ya está probado más arriba— y el pedido queda sin recorrido,
     // que es el mismo estado que uno del panel.
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
@@ -556,7 +581,7 @@ test('an order created while the map was down gets no stops at all', function ()
 test('the order that comes back carries what a consumer needs to follow it', function () {
     googleContesta();
 
-    $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    $respuesta = conCredencial()
         ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
@@ -576,11 +601,86 @@ test('the address text is capped by what the column leaves over', function () {
 
     expect($largo)->toBeLessThan(255);
 
-    $this->actingAs(unaCuentaDeApi(), 'sanctum')
+    conCredencial()
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje([
             'direccion_origen' => str_repeat('a', $largo + 1),
         ]))
         ->assertStatus(422);
+});
+
+// ---------------------------------------------------------------- los permisos
+
+test('a credential that can only quote cannot create', function () {
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta, [CredencialDeIntegracion::COTIZAR])
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertOk();
+
+    conCredencial($cuenta, [CredencialDeIntegracion::COTIZAR])
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertForbidden();
+
+    expect(Pedido::query()->count())->toBe(0);
+});
+
+test('and one that can only create cannot quote', function () {
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta, [CredencialDeIntegracion::CREAR])
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertForbidden();
+
+    conCredencial($cuenta, [CredencialDeIntegracion::CREAR])
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertOk();
+});
+
+test('the two dots in a permission name are not the middleware separator', function () {
+    /*
+    | ⚠️ Esto parece un error al leerlo: `permisos:pedidos:crear` tiene dos veces el
+    | caracter que separa un middleware de sus parametros. Laravel parte en el PRIMERO nada
+    | mas, asi que el parametro llega entero. Si alguna vez partiera en todos, el middleware
+    | pediria los permisos `pedidos` Y `crear` —ninguno existe— y TODA credencial se
+    | quedaria afuera. Esta prueba mira la ruta y no una respuesta, para que el motivo quede
+    | escrito donde se lo busca.
+    */
+    $ruta = Route::getRoutes()->getByName('api.cliente-api.v1.pedidos.store');
+
+    expect($ruta)->not->toBeNull()
+        ->and($ruta->middleware())->toContain('permisos:'.CredencialDeIntegracion::CREAR)
+        ->and(CredencialDeIntegracion::CREAR)->toContain(':');
+});
+
+test('a credential of another account does not open this one', function () {
+    googleContesta();
+    unaCuentaDeApi();
+
+    // Otra cuenta de integracion, con su propia credencial completa.
+    $otra = User::factory()->create([
+        'rol_id' => Rol::query()->where('rol', Rol::CLIENTE_API)->value('id'),
+        'email' => 'otra-integracion@example.test',
+    ]);
+
+    // Entra, porque tambien es `cliente_api`: lo que esta prueba fija es que el pedido
+    // queda a nombre de QUIEN lo mando, no de la primera cuenta.
+    conCredencial($otra)
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertOk();
+
+    expect(Pedido::query()->sole()->user_id)->toBe($otra->id);
+});
+
+test('without any credential there is no way in', function () {
+    Http::fake();
+
+    // ⚠️ Un token inventado no da 403 sino 401: no hay token, no hay cuenta, y el guard
+    // corta antes de que haya rol o permiso que mirar.
+    test()->withToken('1|nodeberiaservir')
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertUnauthorized();
 });
 
 // ------------------------------------------------------------------- la puerta
@@ -602,4 +702,86 @@ test('the integration needs its own role', function () {
     $this->actingAs($cliente, 'sanctum')
         ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertForbidden();
+});
+
+// ---------------------------------------------------- cómo se dicen los errores de la puerta
+
+/*
+| ⚠️ Lo que fija esta sección es que los DOS errores que un tercero recibe primero hablen el
+| mismo formato que el resto de la API. Los armaba Laravel —`{"message":"Unauthenticated."}`,
+| `{"message":"Invalid ability provided."}`, en inglés y con el stack entero encima cuando
+| `APP_DEBUG` está prendido—, así que un cliente que lea `code` no lo encontraba justo en el
+| error de credencial. Ver `ErroresDeLaApiDeIntegracion`.
+*/
+
+test('a request without a credential is refused in the API format', function () {
+    Http::fake();
+
+    $respuesta = $this->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertUnauthorized();
+
+    expect($respuesta->json('code'))->toBe(401)
+        ->and($respuesta->json('error'))->toBeString()->toContain('Authorization')
+        // Nada de lo que Laravel pone de su lado: ni `message`, ni el stack.
+        ->and($respuesta->json('message'))->toBeNull()
+        ->and($respuesta->json('trace'))->toBeNull()
+        ->and($respuesta->json('file'))->toBeNull();
+});
+
+test('and so is one with a token that does not exist', function () {
+    Http::fake();
+
+    $respuesta = test()->withToken('1|nodeberiaservir')
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertUnauthorized();
+
+    expect($respuesta->json('code'))->toBe(401)
+        ->and($respuesta->json('error'))->toBeString();
+});
+
+test('a credential missing the permission is told which one it needs', function () {
+    // ⚠️ Es lo accionable del 403: el que integra no eligió los permisos de su credencial
+    // —los eligió la cadetería al emitirla—, así que sin el nombre del permiso no tiene
+    // manera de saber qué pedir.
+    googleContesta();
+
+    $respuesta = conCredencial(permisos: [CredencialDeIntegracion::COTIZAR])
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertForbidden();
+
+    expect($respuesta->json('code'))->toBe(403)
+        ->and($respuesta->json('error'))
+        ->toContain(CredencialDeIntegracion::CREAR)
+        ->toContain(CredencialDeIntegracion::PERMISOS[CredencialDeIntegracion::CREAR])
+        ->and($respuesta->json('message'))->toBeNull()
+        ->and($respuesta->json('trace'))->toBeNull();
+});
+
+test('and an account that is not an integration gets the same format', function () {
+    Http::fake();
+
+    $rol = Rol::query()->firstOrCreate(['rol' => Rol::CLIENTE_APP], ['display_rol' => 'Cliente app']);
+    $cliente = User::factory()->create(['rol_id' => $rol->id]);
+
+    $respuesta = $this->actingAs($cliente, 'sanctum')
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
+        ->assertForbidden();
+
+    expect($respuesta->json('code'))->toBe(403)
+        ->and($respuesta->json('error'))->toBeString()->not->toBeEmpty()
+        ->and($respuesta->json('message'))->toBeNull();
+});
+
+test('the apps keep receiving the error Laravel always gave them', function () {
+    /*
+    | ⚠️ **Esto no es una omisión, es la decisión.** Hay teléfonos con versiones viejas de
+    | las dos apps allá afuera, y cambiarles la forma del 401 desde el servidor sería romper
+    | algo que funciona para arreglar algo que todavía nadie usa. El renderizador nuevo mira
+    | el prefijo `api/clientesapi/*` y devuelve null para todo lo demás; esta prueba es la
+    | que avisa si alguna vez deja de hacerlo.
+    */
+    $respuesta = $this->getJson('/api/clientesapp/getpedidos')->assertUnauthorized();
+
+    expect($respuesta->json('message'))->toBe('Unauthenticated.')
+        ->and($respuesta->json('code'))->toBeNull();
 });

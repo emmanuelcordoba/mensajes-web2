@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Users\Tables;
 
+use App\Filament\Resources\Users\Actions\EmitirCredencial;
 use App\Models\Rol;
 use App\Models\User;
 use Filament\Actions\DeleteAction;
@@ -106,6 +107,8 @@ class UsersTable
             ])
             ->recordActions([
                 EditAction::make(),
+                // Sólo aparece en las cuentas de integración. Ver `EmitirCredencial`.
+                EmitirCredencial::make(),
                 // ⚠️ Baja lógica, y no hay borrado definitivo a propósito. Seis tablas
                 // apuntan a `users` con NO ACTION —pedidos, mensajes, logs de estado,
                 // movimientos de cobranza, clientes y cadetes—, así que borrar de verdad

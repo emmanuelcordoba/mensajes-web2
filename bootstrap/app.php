@@ -4,6 +4,7 @@ use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\VerificarRol;
 use App\Models\User;
+use App\Support\ErroresDeLaApiDeIntegracion;
 use App\Support\VersionDeLaApp;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -12,6 +13,7 @@ use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Laravel\Sanctum\Http\Middleware\CheckAbilities;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -60,15 +62,45 @@ return Application::configure(basePath: dirname(__DIR__))
         */
         $middleware->api(prepend: ['throttle:api']);
 
-        // Se usa como `rol:admin` o `rol:empleado,admin`, igual que en el panel viejo.
+        /*
+        | Los dos filtros de la API, que miran cosas distintas.
+        |
+        | `rol` es de la CUENTA: se usa como `rol:admin` o `rol:empleado,admin`, igual que
+        | en el panel viejo.
+        |
+        | `permisos` es del TOKEN, y viene de Sanctum. Es lo que deja que una credencial de
+        | integración pueda cotizar y no dar de alta: el rol no alcanza, porque es todo o
+        | nada para todas las rutas de ese consumidor. Ver `CredencialDeIntegracion`.
+        |
+        | ⚠️ Se usa `CheckAbilities` —el de Sanctum que exige TODOS los permisos que se le
+        | pasan— y no `CheckForAnyAbility`. Con un permiso por ruta dan lo mismo, y el día
+        | que una ruta pida dos, exigir los dos es lo que uno espera al leerlo.
+        |
+        | ⚠️ **El nombre de un permiso lleva dos puntos** —`pedidos:crear`— y los dos
+        | puntos son también lo que separa un middleware de sus parámetros. No choca:
+        | Laravel parte en el PRIMERO nada más, así que `permisos:pedidos:crear` llega como
+        | el parámetro `pedidos:crear`. Hay una prueba que lo fija, porque es la clase de
+        | cosa que al leerla parece un error.
+        */
         $middleware->alias([
             'rol' => VerificarRol::class,
+            'permisos' => CheckAbilities::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        /*
+        | Los 401 y 403 de la API de integración, en el formato de la API.
+        |
+        | ⚠️ El orden con el renderizador del tope de pedidos que está más abajo no choca:
+        | ése escucha una `ThrottleRequestsException` y devuelve null para no cambiar la
+        | respuesta, y éste devuelve null para todo lo que no sea 401 ni 403 de este
+        | prefijo. El por qué —y por qué sólo para este prefijo— está en la clase.
+        */
+        ErroresDeLaApiDeIntegracion::registrar($exceptions);
 
         /*
         | Cada vez que alguien se pasa del tope, queda escrito quién.

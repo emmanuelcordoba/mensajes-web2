@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\ClienteApi\V1\PedidoController;
+use App\Services\CredencialDeIntegracion;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -30,13 +31,19 @@ use Illuminate\Support\Facades\Route;
 | consume, y el rol de la ruta ya se llama `cliente_api`. Al leer un `use` o un nombre de ruta
 | conviene mirar la última letra.
 |
+| ⚠️ **El rol no alcanza, y por eso cada ruta pide su permiso.** `rol:cliente_api` dice
+| quién entra al grupo; `permisos:` dice qué puede hacer ESTE token. Es lo que deja darle
+| a un tercero una credencial que cotiza y no da de alta. Ver `CredencialDeIntegracion`.
+|
 | ⚠️ **El precio nunca se recibe.** Las dos rutas lo calculan en el servidor. Ver
 | `PedidoController` y `CotizacionDeViaje`.
 */
 
 Route::prefix('clientesapi')->middleware(['auth:sanctum', 'rol:cliente_api'])->group(function (): void {
     Route::post('pedidos/cotizar', [PedidoController::class, 'cotizar'])
+        ->middleware('permisos:'.CredencialDeIntegracion::COTIZAR)
         ->name('api.cliente-api.v1.pedidos.cotizar');
     Route::post('pedidos', [PedidoController::class, 'store'])
+        ->middleware('permisos:'.CredencialDeIntegracion::CREAR)
         ->name('api.cliente-api.v1.pedidos.store');
 });

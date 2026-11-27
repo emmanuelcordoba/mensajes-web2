@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Requests\Api\UserApi\V1;
+namespace App\Http\Requests\Api\ClienteApi\V1;
 
 /**
  * Lo que hace falta para cotizar un viaje: los dos extremos y las dos opciones que mueven el

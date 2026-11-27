@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Resources\Api\UserApi\V1;
+namespace App\Http\Resources\Api\ClienteApi\V1;
 
 use App\Models\Pedido;
 use App\Support\Momento;

@@ -1,12 +1,12 @@
 <?php
 
-namespace App\Http\Controllers\Api\UserApi\V1;
+namespace App\Http\Controllers\Api\ClienteApi\V1;
 
 use App\Exceptions\MapaNoDisponible;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Api\UserApi\V1\CotizarViajeRequest;
-use App\Http\Requests\Api\UserApi\V1\CrearPedidoPorApiRequest;
-use App\Http\Resources\Api\UserApi\V1\PedidoDeLaApi;
+use App\Http\Requests\Api\ClienteApi\V1\CotizarViajeRequest;
+use App\Http\Requests\Api\ClienteApi\V1\CrearPedidoPorApiRequest;
+use App\Http\Resources\Api\ClienteApi\V1\PedidoDeLaApi;
 use App\Models\Configuracion;
 use App\Models\LogEstadoPedido;
 use App\Models\ParadaPedido;

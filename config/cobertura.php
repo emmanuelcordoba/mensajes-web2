@@ -7,7 +7,7 @@ return [
     | Área de cobertura
     |--------------------------------------------------------------------------
     |
-    | Qué direcciones acepta el sistema. Lo usan la API de integración —`usersapi`—, que
+    | Qué direcciones acepta el sistema. Lo usan la API de integración —`clientesapi`—, que
     | recibe direcciones en texto libre de un tercero y tiene que decidir si están dentro
     | del área, y las direcciones guardadas del cliente, que sólo acepta verificadas y
     | dentro de la cobertura.

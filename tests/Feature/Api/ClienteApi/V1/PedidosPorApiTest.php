@@ -1,6 +1,6 @@
 <?php
 
-use App\Http\Requests\Api\UserApi\V1\PeticionDeLaApi;
+use App\Http\Requests\Api\ClienteApi\V1\PeticionDeLaApi;
 use App\Models\Configuracion;
 use App\Models\LogEstadoPedido;
 use App\Models\Pedido;
@@ -135,7 +135,7 @@ test('a trip is quoted with the distance Google measured', function () {
     googleContesta(ruta: unaRuta(3_000));
 
     $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertOk();
 
     expect($respuesta->json('ok'))->toBeTrue()
@@ -151,11 +151,11 @@ test('the quote uses the same tariff as everything else', function () {
     $cuenta = unaCuentaDeApi();
 
     $simple = $this->actingAs($cuenta, 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->json('costo');
 
     $conRetorno = $this->actingAs($cuenta, 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje(['retorno_origen' => true]))
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje(['retorno_origen' => true]))
         ->json('costo');
 
     expect(bccomp($conRetorno, $simple, 2))->toBe(1);
@@ -167,7 +167,7 @@ test('a trip costs three calls to Google, and that is why', function () {
     googleContesta();
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertOk();
 
     Http::assertSentCount(3);
@@ -177,7 +177,7 @@ test('coordinates are still reverse geocoded, because coverage needs the localit
     googleContesta();
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', [
+        ->postJson('/api/clientesapi/pedidos/cotizar', [
             'origen_lat' => -26.83,
             'origen_lng' => -65.2,
             'destino_lat' => -26.81,
@@ -198,7 +198,7 @@ test('the language is pinned, because coverage compares the province by name', f
     googleContesta();
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertOk();
 
     Http::assertSent(fn ($peticion): bool => ! str_starts_with($peticion->url(), GoogleMaps::GEOCODING)
@@ -211,7 +211,7 @@ test('each refusal says what to fix', function (array $falso, string $esperado) 
     Http::fake($falso);
 
     $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(422);
 
     expect($respuesta->json('error'))->toContain($esperado);
@@ -245,7 +245,7 @@ test('an address in another locality is refused even when both are covered', fun
     ]);
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(422);
 });
 
@@ -256,7 +256,7 @@ test('a locality outside the coverage never reaches the network', function () {
     Http::fake();
 
     $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje(['localidad_origen' => 'La Cocha']))
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje(['localidad_origen' => 'La Cocha']))
         ->assertStatus(422);
 
     expect($respuesta->json('error.localidad_origen.0'))->toContain('Yerba Buena');
@@ -268,7 +268,7 @@ test('without an address and without coordinates it says how to send one', funct
     Http::fake();
 
     $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', ['direccion_destino' => 'Muñecas 500', 'localidad_destino' => 'Yerba Buena'])
+        ->postJson('/api/clientesapi/pedidos/cotizar', ['direccion_destino' => 'Muñecas 500', 'localidad_destino' => 'Yerba Buena'])
         ->assertStatus(422);
 
     expect($respuesta->json('error.direccion_origen.0'))
@@ -279,7 +279,7 @@ test('an address without its locality is refused', function () {
     Http::fake();
 
     $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje(['localidad_origen' => null]))
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje(['localidad_origen' => null]))
         ->assertStatus(422);
 
     expect($respuesta->json('error.localidad_origen.0'))->toContain('obligatoria junto con direccion_origen');
@@ -292,7 +292,7 @@ test('no route between the two points is not a price of zero', function () {
     ]);
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(422)
         ->assertJsonPath('error', 'No se encontró una ruta entre las dos direcciones.');
 });
@@ -303,7 +303,7 @@ test('quoting answers 503 when the map service is down, because there is nothing
     Http::fake(fn () => throw new RuntimeException('se cortó la red'));
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(503)
         ->assertJsonPath('error', 'El servicio de cotización no está disponible en este momento.');
 });
@@ -315,7 +315,7 @@ test('without any key nothing goes out, and it is reported as unavailable', func
     Http::fake();
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertStatus(503);
 
     Http::assertNothingSent();
@@ -372,7 +372,7 @@ test('the order is still created when the map service is down, without a price',
     Http::fake(fn () => throw new RuntimeException('se cortó la red'));
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
     $pedido = Pedido::query()->sole();
@@ -389,7 +389,7 @@ test('the order is created already quoted, and in the waiting list', function ()
     googleContesta(ruta: unaRuta(3_000));
 
     $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
     expect($respuesta->json('ok'))->toBeTrue()
@@ -412,7 +412,7 @@ test('the two people land in the two columns whose names do not say so', functio
     googleContesta();
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
     $pedido = Pedido::query()->sole();
@@ -431,7 +431,7 @@ test('a cost sent by the consumer is ignored', function () {
     googleContesta(ruta: unaRuta(3_000));
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta(['costo' => '1']))
+        ->postJson('/api/clientesapi/pedidos', elAlta(['costo' => '1']))
         ->assertOk();
 
     expect(Pedido::query()->sole()->valor)->not->toBe('1.00');
@@ -445,7 +445,7 @@ test('nothing is created when the address does not serve', function () {
     ]);
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertStatus(422);
 
     expect(Pedido::query()->count())->toBe(0);
@@ -457,7 +457,7 @@ test('an order by coordinates stores the address Google returned', function () {
         destino: unaGeocodificacion());
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', [
+        ->postJson('/api/clientesapi/pedidos', [
             'origen' => 'Un comercio',
             'destino' => 'Alguien',
             'origen_lat' => -26.83,
@@ -480,7 +480,7 @@ test('the order keeps the point the quote already resolved, for free', function 
     );
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta([
+        ->postJson('/api/clientesapi/pedidos', elAlta([
             'localidad_origen' => 'Yerba Buena',
             'direccion_origen' => 'Av. Aconquija 1200',
         ]))
@@ -509,7 +509,7 @@ test('an order by coordinates keeps the coordinates and no place id', function (
     googleContesta();
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', [
+        ->postJson('/api/clientesapi/pedidos', [
             'origen' => 'Un comercio',
             'destino' => 'Alguien',
             'origen_lat' => -26.83,
@@ -537,7 +537,7 @@ test('an order created while the map was down gets no stops at all', function ()
     // El alta no se pierde —eso ya está probado más arriba— y el pedido queda sin recorrido,
     // que es el mismo estado que uno del panel.
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
     $pedido = Pedido::query()->sole();
@@ -557,7 +557,7 @@ test('the order that comes back carries what a consumer needs to follow it', fun
     googleContesta();
 
     $respuesta = $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertOk();
 
     expect($respuesta->json('pedido'))
@@ -577,7 +577,7 @@ test('the address text is capped by what the column leaves over', function () {
     expect($largo)->toBeLessThan(255);
 
     $this->actingAs(unaCuentaDeApi(), 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje([
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje([
             'direccion_origen' => str_repeat('a', $largo + 1),
         ]))
         ->assertStatus(422);
@@ -588,8 +588,8 @@ test('the address text is capped by what the column leaves over', function () {
 test('the integration needs its own role', function () {
     Http::fake();
 
-    $this->postJson('/api/usersapi/pedidos/cotizar', elViaje())->assertUnauthorized();
-    $this->postJson('/api/usersapi/pedidos', elAlta())->assertUnauthorized();
+    $this->postJson('/api/clientesapi/pedidos/cotizar', elViaje())->assertUnauthorized();
+    $this->postJson('/api/clientesapi/pedidos', elAlta())->assertUnauthorized();
 
     // ⚠️ El mismo guard lo usan las dos apps, que se registran solas. Sin el rol, el token de
     // un cliente entraba acá. Ver SEC-13.
@@ -597,9 +597,9 @@ test('the integration needs its own role', function () {
     $cliente = User::factory()->create(['rol_id' => $rol->id]);
 
     $this->actingAs($cliente, 'sanctum')
-        ->postJson('/api/usersapi/pedidos/cotizar', elViaje())
+        ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertForbidden();
     $this->actingAs($cliente, 'sanctum')
-        ->postJson('/api/usersapi/pedidos', elAlta())
+        ->postJson('/api/clientesapi/pedidos', elAlta())
         ->assertForbidden();
 });

@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Requests\Api\UserApi\V1;
+namespace App\Http\Requests\Api\ClienteApi\V1;
 
 use App\Support\Ubicacion;
 use Illuminate\Contracts\Validation\Validator;

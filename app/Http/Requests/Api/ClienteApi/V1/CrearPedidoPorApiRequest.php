@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Requests\Api\UserApi\V1;
+namespace App\Http\Requests\Api\ClienteApi\V1;
 
 /**
  * Lo que hace falta para dar de alta un pedido por la API.

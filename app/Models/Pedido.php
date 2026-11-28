@@ -54,6 +54,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $peso_paquete
  * @property string|null $valor_declarado
  * @property string $plataforma_origen
+ * @property string|null $referencia_externa
  * @property string $estado
  * @property bool $gastronomia
  * @property bool $retorno_origen
@@ -82,6 +83,7 @@ use Illuminate\Support\Carbon;
     'peso_paquete',
     'valor_declarado',
     'plataforma_origen',
+    'referencia_externa',
     'estado',
     'gastronomia',
     'retorno_origen',
@@ -175,6 +177,16 @@ class Pedido extends Model
     public const PLATAFORMA_APP = 'app';
 
     public const PLATAFORMA_API = 'api';
+
+    /**
+     * Cuánto mide la referencia con la que un tercero nombra a su propio pedido.
+     *
+     * ⚠️ **Es el largo de la columna, y la validación lo lee de acá.** Un número escrito a
+     * mano en el request se desincroniza de la columna sin que nadie se entere: lo mismo que
+     * hacen `Support\Monto` con los topes de dinero y `PeticionDeLaApi` con el de la
+     * dirección. Hay una prueba que compara esta constante contra el esquema.
+     */
+    public const LARGO_DE_REFERENCIA_EXTERNA = 64;
 
     /**
      * ⚠️ `valor`, `garantia` y `valor_declarado` NO se castean.

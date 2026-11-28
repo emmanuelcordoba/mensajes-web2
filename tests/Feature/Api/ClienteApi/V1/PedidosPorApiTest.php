@@ -10,6 +10,9 @@ use App\Services\Cotizador;
 use App\Services\CredencialDeIntegracion;
 use App\Services\GoogleMaps;
 use App\Support\Monto;
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
@@ -50,6 +53,15 @@ function conCredencial(?User $cuenta = null, ?array $permisos = null): TestCase
     $permisos ??= array_keys(CredencialDeIntegracion::PERMISOS);
 
     $credencial = (new CredencialDeIntegracion)->emitir($cuenta, 'Pruebas', $permisos);
+
+    /*
+    | ⚠️ **Sin esto, dos peticiones seguidas con credenciales de cuentas distintas se
+    | autentican las dos como la primera.** En una prueba de feature las peticiones comparten
+    | la instancia de la aplicacion y el guard se queda con el usuario que resolvio, asi que
+    | el token de la segunda no se mira: la prueba pasa en verde comprobando otra cosa. Va
+    | aca, en el helper, para que ninguna prueba nueva tenga que acordarse.
+    */
+    app('auth')->forgetGuards();
 
     return test()->withToken($credencial->plainTextToken);
 }
@@ -720,6 +732,307 @@ test('without any credential there is no way in', function () {
     test()->withToken('1|nodeberiaservir')
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertUnauthorized();
+});
+
+// --------------------------------------------- que un reintento no duplique (3/7)
+
+/*
+| La idempotencia del alta.
+|
+| ⚠️ **Medido el 2026-11-26: dos altas idénticas seguidas creaban dos pedidos.** Y no es
+| teórico: el alta hace hasta tres llamadas a Google, cada una con hasta cinco segundos de
+| espera, así que puede tardar unos quince en contestar. Un cliente HTTP con un timeout de
+| diez corta y reintenta, y el reintento creaba otro pedido: **un cadete saliendo dos veces
+| al mismo lugar y dos viajes cobrados al tercero.**
+|
+| Lo resuelve una referencia que el consumidor manda, un índice único parcial por cuenta, y
+| un reenvío que contesta 200 con el pedido original. Ver la migración
+| `add_referencia_externa_to_pedidos` y `PedidoController::store()`.
+*/
+
+test('two identical creates with the same reference leave one order', function () {
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $primera = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-7781']))
+        ->assertOk();
+
+    $segunda = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-7781']))
+        ->assertOk();
+
+    expect(Pedido::query()->count())->toBe(1)
+        // La segunda devuelve el MISMO pedido, con el mismo número.
+        ->and($segunda->json('pedido.numero'))->toBe($primera->json('pedido.numero'))
+        ->and($segunda->json('pedido.id'))->toBe($primera->json('pedido.id'))
+        ->and($segunda->json('pedido.referencia_externa'))->toBe('ORD-7781')
+        ->and($segunda->json('ok'))->toBeTrue();
+});
+
+test('and the resend does not pay for Google again', function () {
+    // ⚠️ La otra mitad de buscar antes de cotizar: tres llamadas por cada reintento es
+    // dinero, y el reintento es justamente lo que pasa cuando la red está mala.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-1']))
+        ->assertOk();
+
+    $llamadasDelPrimero = count(Http::recorded());
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-1']))
+        ->assertOk();
+
+    expect(count(Http::recorded()))->toBe($llamadasDelPrimero);
+});
+
+test('the index is what stops two orders with the same reference', function () {
+    // ⚠️ Escrito directo contra la tabla, sin pasar por la API: lo que se fija es que la
+    // garantía esté en la BASE y no en una consulta previa del código. Es el mismo
+    // razonamiento del índice que evita cobrar dos veces el mismo pedido (COB-1).
+    $cuenta = unaCuentaDeApi();
+
+    $unPedido = fn (): Pedido => Pedido::query()->create([
+        'user_id' => $cuenta->id,
+        'referencia_externa' => 'ORD-UNICO',
+        'estado' => Pedido::ESTADO_SIN_ASIGNAR,
+        'plataforma_origen' => Pedido::PLATAFORMA_API,
+        'direccion' => 'San Luis 312',
+        'destino' => 'Muñecas 500',
+    ]);
+
+    $unPedido();
+
+    // ⚠️ El `INSERT` que falla va dentro de una transacción, que abre un savepoint: sin eso
+    // PostgreSQL aborta la transacción de la prueba entera y la consulta de abajo falla por
+    // el motivo equivocado. Es lo mismo que hace `SchemaConstraintsTest`.
+    expect(fn () => DB::transaction($unPedido))
+        ->toThrow(UniqueConstraintViolationException::class);
+
+    expect(Pedido::query()->where('referencia_externa', 'ORD-UNICO')->count())->toBe(1);
+});
+
+test('two creates at the same time leave one order, and the loser gets it too', function () {
+    /*
+    | ⚠️ **Es el caso que la consulta previa no puede atrapar, y es el que de verdad pasa.**
+    | Cuando a un cliente se le vence el timeout, su primera petición sigue viva del lado del
+    | servidor —esperando a Google hasta quince segundos—, así que las dos buscan antes de que
+    | cualquiera haya insertado y las dos deciden crear.
+    |
+    | ⚠️ **El entrelazado se fuerza desde la respuesta de Google, y el lugar importa.** El
+    | pedido «de la otra petición» se inserta justo cuando esta está esperando el mapa: ya
+    | pasó su consulta previa y todavía no abrió su transacción. Hacerlo desde un evento del
+    | modelo no serviría —quedaría DENTRO de la transacción que después se deshace, así que el
+    | competidor desaparecería con ella y no habría nada que devolver—, y es la clase de
+    | prueba que pasa en verde comprobando lo contrario de lo que dice.
+    |
+    | Lo que se comprueba es que el choque contra `pedidos_referencia_externa_por_cuenta` NO
+    | sea un 500 sino el pedido que ganó.
+    */
+    $cuenta = unaCuentaDeApi();
+    $laOtra = null;
+
+    $laOtraPeticion = function () use ($cuenta, &$laOtra): void {
+        $laOtra ??= Pedido::query()->create([
+            'user_id' => $cuenta->id,
+            'referencia_externa' => 'ORD-SIMULTANEO',
+            'estado' => Pedido::ESTADO_SIN_ASIGNAR,
+            'plataforma_origen' => Pedido::PLATAFORMA_API,
+            'direccion' => 'San Luis 312',
+            'destino' => 'Muñecas 500',
+        ]);
+    };
+
+    Http::fake([
+        GoogleMaps::GEOCODING.'*' => function () use ($laOtraPeticion): PromiseInterface {
+            $laOtraPeticion();
+
+            return Http::response(unaGeocodificacion());
+        },
+        GoogleMaps::DIRECTIONS.'*' => Http::response(unaRuta()),
+    ]);
+
+    $respuesta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-SIMULTANEO']))
+        ->assertOk();
+
+    expect(Pedido::query()->where('referencia_externa', 'ORD-SIMULTANEO')->count())->toBe(1)
+        ->and($respuesta->json('pedido.id'))->toBe($laOtra->id)
+        ->and($respuesta->json('ok'))->toBeTrue();
+});
+
+test('a create without a reference still works, as many times as it is sent', function () {
+    // ⚠️ El campo es opcional: la integración más simple es un POST y nada más, y eso tiene
+    // que seguir funcionando igual que antes. Sin referencia no hay nada que desduplicar, así
+    // que dos altas iguales son dos pedidos — que es lo correcto, porque pueden ser dos.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    expect(Pedido::query()->count())->toBe(2)
+        ->and(Pedido::query()->whereNotNull('referencia_externa')->count())->toBe(0);
+});
+
+test('the same reference in two accounts is two orders', function () {
+    // ⚠️ Por cuenta y no global: dos terceros pueden llamar «1» a su primer pedido sin
+    // pisarse. Es el mismo criterio con el que el cursor de la app resuelve sólo entre los
+    // pedidos de ese cliente.
+    googleContesta();
+    $una = unaCuentaDeApi();
+    $otra = User::factory()->create([
+        'rol_id' => Rol::query()->where('rol', Rol::CLIENTE_API)->value('id'),
+        'email' => 'la-otra-integracion@example.test',
+    ]);
+
+    conCredencial($una)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => '1']))
+        ->assertOk();
+    conCredencial($otra)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => '1']))
+        ->assertOk();
+
+    expect(Pedido::query()->count())->toBe(2)
+        ->and(Pedido::query()->pluck('user_id')->sort()->values()->all())
+        ->toBe(collect([$una->id, $otra->id])->sort()->values()->all());
+});
+
+test('a reference sent as a number is accepted, and is the same one as text', function () {
+    // ⚠️ Un tercero que numera sus pedidos de a uno manda `1` sin comillas, que es un entero
+    // en JSON: la regla `string` sola lo rechazaría. Y el reintento puede mandarlo como texto.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $primera = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 7781]))
+        ->assertOk();
+
+    $segunda = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => '7781']))
+        ->assertOk();
+
+    expect(Pedido::query()->count())->toBe(1)
+        ->and($segunda->json('pedido.id'))->toBe($primera->json('pedido.id'))
+        ->and(Pedido::query()->sole()->referencia_externa)->toBe('7781');
+});
+
+test('and a space of difference is the same reference, not another order', function () {
+    // ⚠️ Es correctitud y no prolijidad: si `" A-1"` no se reconociera como `"A-1"`, el
+    // reintento que trae un espacio de más duplica — el caso exacto que esto evita.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'A-1']))
+        ->assertOk();
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => '  A-1 ']))
+        ->assertOk();
+
+    expect(Pedido::query()->count())->toBe(1)
+        ->and(Pedido::query()->sole()->referencia_externa)->toBe('A-1');
+});
+
+test('a blank reference counts as no reference at all', function (string $referencia) {
+    /*
+    | ⚠️ **No lo decide esta API sino el middleware global, y conviene tenerlo fijado porque
+    | cambia lo que hay que documentar.** `TrimStrings` convierte `"   "` en `""` y
+    | `ConvertEmptyStringsToNull` lo convierte en null antes de que la validación vea nada, así
+    | que el alta la trata como ausente: crea el pedido y contesta 200. Un consumidor que mande
+    | la referencia en blanco **no queda protegido contra duplicados y no se entera por la
+    | respuesta** — es justo lo que tiene que decir la documentación de 7/7.
+    |
+    | Se intentó exceptuar el campo del recorte para poder contestar 422, y se descartó: esa
+    | lista vive en estado estático que el framework vacía entre pruebas, así que la garantía
+    | no se podía fijar. Mejor un comportamiento documentado que uno que no se puede probar.
+    */
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => $referencia]))
+        ->assertOk();
+
+    expect(Pedido::query()->sole()->referencia_externa)->toBeNull();
+})->with([
+    'sólo espacios' => ['   '],
+    'una tabulación' => ["\t"],
+]);
+
+test('and one longer than the column is refused', function () {
+    Http::fake();
+    $cuenta = unaCuentaDeApi();
+
+    $respuesta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta([
+            'referencia_externa' => str_repeat('X', Pedido::LARGO_DE_REFERENCIA_EXTERNA + 1),
+        ]))
+        ->assertStatus(422);
+
+    expect($respuesta->json('error.referencia_externa.0'))
+        ->toContain((string) Pedido::LARGO_DE_REFERENCIA_EXTERNA);
+});
+
+test('the one right at the column length is accepted', function () {
+    // El borde justo tiene que entrar: un tope de menos rechaza referencias que la columna
+    // aceptaba, y el consumidor no tiene manera de saber que le cortaron la suya.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $justa = str_repeat('X', Pedido::LARGO_DE_REFERENCIA_EXTERNA);
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => $justa]))
+        ->assertOk();
+
+    expect(Pedido::query()->sole()->referencia_externa)->toBe($justa);
+});
+
+test('the column is as long as the model says it is', function () {
+    // ⚠️ La validación lee el largo de `Pedido::LARGO_DE_REFERENCIA_EXTERNA`; esto comprueba
+    // que esa constante siga siendo la columna. Es lo mismo que hace `MontoTest` con los
+    // topes de dinero.
+    $forma = DB::selectOne(
+        'select character_maximum_length as largo
+         from information_schema.columns
+         where table_schema = current_schema() and table_name = ? and column_name = ?',
+        ['pedidos', 'referencia_externa'],
+    );
+
+    expect($forma)->not->toBeNull()
+        ->and((int) $forma->largo)->toBe(Pedido::LARGO_DE_REFERENCIA_EXTERNA);
+});
+
+test('a cancelled order frees its reference', function () {
+    /*
+    | ⚠️ **Es una consecuencia del índice parcial, y es la que se quiere.** Los cancelados y
+    | los rechazados viven sólo como borrado lógico, así que incluirlos en el índice dejaría a
+    | un tercero sin poder volver a usar la referencia de un pedido que se canceló — y peor,
+    | la búsqueda del alta no ve los borrados, así que chocaría con el índice y no encontraría
+    | nada que devolver: un 500. El reintento que importa llega a los segundos, no después de
+    | una cancelación.
+    */
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $primera = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-9']))
+        ->assertOk();
+
+    Pedido::query()->sole()->delete();
+
+    $segunda = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-9']))
+        ->assertOk();
+
+    expect($segunda->json('pedido.id'))->not->toBe($primera->json('pedido.id'))
+        ->and(Pedido::query()->count())->toBe(1)
+        ->and(Pedido::withTrashed()->count())->toBe(2);
 });
 
 // ------------------------------------------------------------ hasta cuánta plata

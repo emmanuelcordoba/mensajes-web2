@@ -49,6 +49,9 @@ type Pedido = {
     tipo_paquete: string | null;
     peso_paquete: string | null;
 
+    /** Cómo llama el tercero a este pedido. Sólo los que entraron por la API. */
+    referencia_externa: string | null;
+
     movil: number | null;
     cargado_por: string | null;
 
@@ -156,6 +159,14 @@ export default function PedidoShow({ pedido }: { pedido: Pedido }) {
                                 : `Móvil ${pedido.movil}`}
                         </Dato>
                         <Dato etiqueta="Cargado por">{pedido.cargado_por}</Dato>
+                        {/*
+                         * ⚠️ Es el número con el que el tercero llama por teléfono: él tiene
+                         * el suyo, nosotros el nuestro. Sólo lo traen los pedidos que
+                         * entraron por la API, y `Dato` no se dibuja cuando está vacío.
+                         */}
+                        <Dato etiqueta="Referencia del cliente">
+                            {pedido.referencia_externa}
+                        </Dato>
                         <Dato etiqueta="Paquete">
                             {[pedido.tipo_paquete, pedido.peso_paquete]
                                 .filter(Boolean)

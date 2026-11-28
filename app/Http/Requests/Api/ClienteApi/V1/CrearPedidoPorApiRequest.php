@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api\ClienteApi\V1;
 
+use App\Models\Pedido;
 use App\Services\Cotizador;
 
 /**
@@ -33,7 +34,72 @@ class CrearPedidoPorApiRequest extends PeticionDeLaApi
             'gastronomia' => ['nullable', 'boolean'],
             'retorno_origen' => ['nullable', 'boolean'],
             'envia_dinero_monto' => ['nullable', 'numeric', 'min:1', $this->topeDeLaGarantia()],
+
+            /*
+            | La referencia con la que el consumidor nombra a su propio pedido, y que hace que
+            | un reintento no duplique. Ver `Pedido::LARGO_DE_REFERENCIA_EXTERNA` y el
+            | controlador.
+            |
+            | ⚠️ **Opcional**, así que un alta sin ella sigue funcionando igual que antes: la
+            | integración más simple es un POST y nada más. Quien quiera la protección la pide
+            | mandándola.
+            |
+            | ⚠️ **Una referencia en blanco cuenta como no haberla mandado, y no es una
+            | decisión de acá.** `TrimStrings` convierte `"   "` en `""` y
+            | `ConvertEmptyStringsToNull` lo convierte en null antes de que esta validación
+            | vea nada: los dos son middleware global de la aplicación. O sea que el alta la
+            | trata como ausente, crea el pedido y contesta 200. **Conviene saberlo al
+            | documentar**: un consumidor que mande la referencia en blanco no está protegido
+            | contra duplicados y no se va a enterar por la respuesta. Se intentó exceptuar el
+            | campo del recorte para poder contestar 422; se descartó porque `TrimStrings`
+            | guarda esa lista en estado estático que el framework vacía entre pruebas, así
+            | que la garantía no se podía fijar.
+            |
+            | El `regex` queda igual: es el `CHECK` de la columna dicho acá, y cubre cualquier
+            | camino que no pase por ese middleware.
+            */
+            'referencia_externa' => [
+                'nullable',
+                'string',
+                'max:'.Pedido::LARGO_DE_REFERENCIA_EXTERNA,
+                'regex:/\S/',
+            ],
         ];
+    }
+
+    /**
+     * ⚠️ **La referencia se recorta y se acepta como número.**
+     *
+     * Las dos cosas son correctitud y no comodidad. Un tercero que numera sus pedidos de a uno
+     * manda `"referencia_externa": 1` sin comillas, que es un entero en JSON y la regla
+     * `string` rechazaría; y `" A-1"` con un espacio de más tiene que ser **la misma**
+     * referencia que `"A-1"`, porque si no, el reintento que trae el espacio no se reconoce y
+     * duplica: justo el caso que esto viene a evitar.
+     *
+     * ⚠️ **En la práctica el recorte acá es para los NÚMEROS y para nada más**, porque
+     * `TrimStrings` ya recortó todo lo que era una cadena. Queda igual porque es donde se
+     * dice, y porque un valor que llegue por otro camino —una llamada interna, una prueba—
+     * tiene que normalizarse igual: de esto depende que `" A-1"` sea la misma referencia que
+     * `"A-1"`, y por lo tanto que el reintento se reconozca.
+     *
+     * Si al recortar queda vacío se deja como vino, para que lo rechace `regex:/\S/` en lugar
+     * de que una cadena vacía se cuele hasta el `CHECK` de la columna y conteste 500: para el
+     * validador, una cadena vacía con `nullable` es «no vino» y las reglas que no son
+     * implícitas no se ejecutan. Ver `rules()`.
+     */
+    protected function prepareForValidation(): void
+    {
+        $referencia = $this->input('referencia_externa');
+
+        if (! is_string($referencia) && ! is_int($referencia) && ! is_float($referencia)) {
+            return;
+        }
+
+        $recortada = trim((string) $referencia);
+
+        $this->merge([
+            'referencia_externa' => $recortada === '' ? $referencia : $recortada,
+        ]);
     }
 
     /**
@@ -46,6 +112,10 @@ class CrearPedidoPorApiRequest extends PeticionDeLaApi
             'origen.required' => 'El campo origen es obligatorio: es de quién sale el envío.',
             'destino.required' => 'El campo destino es obligatorio: es quién recibe el envío.',
             ...$this->mensajeDelTope('envia_dinero_monto', Cotizador::garantiaMaxima()),
+            'referencia_externa.regex' => 'La referencia externa no puede venir en blanco: '
+                .'mandá un valor o no mandes el campo.',
+            'referencia_externa.max' => 'La referencia externa no puede pasar de '
+                .Pedido::LARGO_DE_REFERENCIA_EXTERNA.' caracteres.',
         ];
     }
 

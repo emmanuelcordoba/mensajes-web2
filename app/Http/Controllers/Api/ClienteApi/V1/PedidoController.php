@@ -13,6 +13,7 @@ use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Models\User;
 use App\Services\CotizacionDeViaje;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -93,6 +94,31 @@ class PedidoController extends Controller
             return self::error('No hay una cuenta autenticada.', 401);
         }
 
+        $referencia = $datos['referencia_externa'] ?? null;
+
+        /*
+        | Si esta referencia ya tiene pedido, se devuelve ése y no se crea nada.
+        |
+        | ⚠️ **Va ANTES de llamar a Google**, y eso es la mitad del beneficio: un reintento que
+        | llega cuando el original ya terminó no vuelve a pagar las tres llamadas. La otra
+        | mitad —el reintento que llega mientras el original TODAVÍA está corriendo, que es el
+        | caso que de verdad pasa cuando se vence un timeout— no la puede resolver ninguna
+        | consulta previa, y la resuelve el índice único de más abajo.
+        */
+        if ($referencia !== null) {
+            $yaCreado = self::elDeLaReferencia($cuenta, $referencia);
+
+            if ($yaCreado !== null) {
+                Log::info('Alta por API repetida: se devuelve el pedido original', [
+                    'user_id' => $cuenta->id,
+                    'pedido_id' => $yaCreado->id,
+                    'numero' => $yaCreado->numero,
+                ]);
+
+                return self::elPedido($yaCreado, distancia: null);
+            }
+        }
+
         $sinCotizar = ['error' => null, 'costo' => null, 'distancia' => null, 'origen' => null, 'destino' => null];
         $mapasCaidos = false;
 
@@ -112,7 +138,7 @@ class PedidoController extends Controller
             return self::error($cotizacion['error'], 422);
         }
 
-        $pedido = DB::transaction(function () use ($datos, $cotizacion, $cuenta): Pedido {
+        $crear = function () use ($datos, $cotizacion, $cuenta, $referencia): Pedido {
             $pedido = new Pedido;
 
             // ⚠️ Dos columnas con nombres heredados que no dicen lo que guardan:
@@ -154,6 +180,11 @@ class PedidoController extends Controller
                 : Pedido::ESTADO_ACEPTADO;
 
             $pedido->plataforma_origen = Pedido::PLATAFORMA_API;
+
+            // Lo que el consumidor llama a este pedido. Null cuando no mandó ninguna: el
+            // índice único es parcial justamente para que eso no choque consigo mismo.
+            $pedido->referencia_externa = $referencia;
+
             $pedido->save();
 
             /*
@@ -193,13 +224,81 @@ class PedidoController extends Controller
 
             // `numero` lo escribe PostgreSQL al insertar.
             return $pedido->refresh();
-        });
+        };
 
+        /*
+        | El reintento que llega mientras el original todavía corre.
+        |
+        | ⚠️ **Es el caso que la consulta de más arriba no puede atrapar, y es justo el que
+        | pasa**: cuando a un cliente se le vence el timeout, su primera petición sigue viva
+        | del lado del servidor —hasta quince segundos esperando a Google—, así que las dos
+        | buscan antes de que cualquiera haya insertado y las dos deciden crear. Lo único que
+        | las separa es el índice único, que deja entrar a una.
+        |
+        | La que pierde no es un error del consumidor: su pedido existe, lo creó su otra
+        | petición. Se busca de nuevo y se devuelve ése.
+        |
+        | ⚠️ Y si el choque no fue por la referencia, se vuelve a tirar. Tragar una violación
+        | de unicidad cualquiera sería contestar 200 sin haber creado nada.
+        */
+        try {
+            $pedido = DB::transaction($crear);
+        } catch (UniqueConstraintViolationException $e) {
+            $yaCreado = $referencia === null ? null : self::elDeLaReferencia($cuenta, $referencia);
+
+            if ($yaCreado === null) {
+                throw $e;
+            }
+
+            Log::info('Alta por API simultánea: la resolvió el índice único', [
+                'user_id' => $cuenta->id,
+                'pedido_id' => $yaCreado->id,
+                'numero' => $yaCreado->numero,
+            ]);
+
+            return self::elPedido($yaCreado, distancia: null);
+        }
+
+        return self::elPedido($pedido, $cotizacion['distancia']);
+    }
+
+    /**
+     * El pedido ya creado, en la forma en la que esta API lo contesta.
+     *
+     * ⚠️ **Un reenvío contesta 200 con el pedido original, no 409.** Para el consumidor el
+     * resultado es el mismo —su pedido existe y es ése— y no tiene que escribir una rama
+     * distinta para un caso que, desde su lado, no se distingue de un éxito: su primera
+     * petición puede haber llegado perfectamente y haberse perdido sólo la respuesta.
+     *
+     * ⚠️ **Lo único que un reenvío no puede devolver es `distancia`**, porque no se guarda en
+     * ninguna columna: era un dato de la cotización, no del pedido. Viene en null. Quien la
+     * necesite la tiene en la respuesta del alta que sí llegó, o la vuelve a pedir por
+     * `pedidos/cotizar`, que no crea nada.
+     */
+    protected static function elPedido(Pedido $pedido, ?int $distancia): JsonResponse
+    {
         return response()->json([
             'ok' => true,
             'pedido' => new PedidoDeLaApi($pedido),
-            'distancia' => $cotizacion['distancia'],
+            'distancia' => $distancia,
         ]);
+    }
+
+    /**
+     * El pedido que esa cuenta ya creó con esa referencia, si existe.
+     *
+     * ⚠️ **Busca exactamente lo que el índice único cubre**: de esa cuenta y sin borrar. Si
+     * mirara también los borrados encontraría pedidos que el índice no protege, y al revés
+     * —si el índice incluyera los borrados y esto no— un reintento chocaría contra el índice
+     * y después no encontraría nada que devolver, que es un 500. Las dos condiciones tienen
+     * que decir lo mismo que `pedidos_referencia_externa_por_cuenta`.
+     */
+    protected static function elDeLaReferencia(User $cuenta, string $referencia): ?Pedido
+    {
+        return Pedido::query()
+            ->where('user_id', $cuenta->id)
+            ->where('referencia_externa', $referencia)
+            ->first();
     }
 
     /**

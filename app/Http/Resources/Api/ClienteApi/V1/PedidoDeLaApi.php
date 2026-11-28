@@ -30,6 +30,10 @@ class PedidoDeLaApi extends JsonResource
         return [
             'id' => $this->id,
             'numero' => $this->numero,
+            // ⚠️ Vuelve la referencia que el consumidor mandó, y no es redundante: es cómo
+            // confirma que el pedido que recibe es el que él nombró así. En un reenvío es lo
+            // único que ata su petición a la respuesta.
+            'referencia_externa' => $this->referencia_externa,
             'estado' => $this->estado,
             'origen' => $this->nombre_cliente,
             'direccion_origen' => $this->direccion,

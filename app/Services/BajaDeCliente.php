@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\Log;
  * siendo el que deja las cosas recuperables.
  *
  * ⚠️ La baja es LÓGICA en los tres. Importa: `pedidos.cliente_id` y
- * `users.cliente_restringido_id` apuntan a `clientes` con NO ACTION, así que un borrado
+ * `users.cliente_asignado_id` apuntan a `clientes` con NO ACTION, así que un borrado
  * de verdad es un error de clave foránea.
  *
  * `porQueNo()` existe para que la pregunta se haga en los dos lados: el listado la hace
@@ -44,7 +44,7 @@ class BajaDeCliente
     public static function porQueNo(Cliente $cliente): ?string
     {
         $cuentas = User::query()
-            ->where('cliente_restringido_id', $cliente->id)
+            ->where('cliente_asignado_id', $cliente->id)
             ->pluck('name');
 
         if ($cuentas->isEmpty()) {

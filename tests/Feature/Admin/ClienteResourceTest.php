@@ -119,6 +119,28 @@ test('a client assigned to a panel account cannot be given up', function () {
     expect($comercio->refresh()->trashed())->toBeFalse();
 });
 
+test('and neither can the client an integration bills to', function () {
+    /*
+    | ⚠️ **Es la protección que API 5/7 se trajo gratis por reusar la columna**, y es el
+    | argumento más fuerte que tuvo esa decisión: `porQueNo()` pregunta por la columna y no
+    | por el rol, así que atar la integración al mismo vínculo que usa `restringido` la cubre
+    | sin escribir una línea.
+    |
+    | Y hace falta: sin esto, dar de baja el cliente del tercero lo deja **cargando pedidos
+    | por la API contra una fila borrada**, sin que nada falle y sin que nadie se entere hasta
+    | que alguien busque esos pedidos en un reporte.
+    */
+    $cliente = Cliente::factory()->create();
+    usuarioCon(Rol::CLIENTE_API, $cliente);
+
+    expect(BajaDeCliente::porQueNo($cliente))->toContain('cuenta de panel');
+
+    expect(fn () => (new BajaDeCliente)->dar($cliente))
+        ->toThrow(RuntimeException::class);
+
+    expect($cliente->refresh()->trashed())->toBeFalse();
+});
+
 test('the listing and the rule agree on whether a client can be given up', function () {
     // Una regla, dos lectores: el botón pregunta lo mismo que el servicio aplica. El que
     // se desincroniza en silencio es el listado, que ofrece algo que después falla.

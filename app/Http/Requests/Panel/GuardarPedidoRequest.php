@@ -94,7 +94,7 @@ class GuardarPedidoRequest extends FormRequest
      */
     public function comercioPropio(): ?Cliente
     {
-        return $this->user()?->clienteRestringido;
+        return $this->user()?->clienteAsignado;
     }
 
     /**

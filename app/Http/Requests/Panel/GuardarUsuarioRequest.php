@@ -87,10 +87,18 @@ class GuardarUsuarioRequest extends FormRequest
                 },
             ],
 
-            // Sólo significa algo para un comercio; para los demás roles la columna queda
-            // en null, que es lo que corresponde. Ver PANEL-3.
-            'cliente_restringido_id' => [
-                Rule::requiredIf(fn (): bool => $this->esComercio()),
+            /*
+            | El cliente al que queda atada la cuenta. Significa algo para dos roles y nada
+            | para el resto, donde la columna queda en null.
+            |
+            | - `restringido`: qué pedidos ve ese comercio en el panel (PANEL-3).
+            | - `cliente_api`: a quién se le facturan los pedidos que el tercero carga por la
+            |   API (API 5/7). ⚠️ **Y por eso también es obligatorio ahí**: una integración sin
+            |   cliente carga pedidos que no salen en ningún reporte y no tienen a quién
+            |   imputarse, que es justo lo que esto viene a arreglar.
+            */
+            'cliente_asignado_id' => [
+                Rule::requiredIf(fn (): bool => $this->necesitaClienteAsignado()),
                 'nullable',
                 Rule::exists('clientes', 'id')->whereNull('deleted_at'),
             ],
@@ -103,7 +111,31 @@ class GuardarUsuarioRequest extends FormRequest
     /** Si el rol elegido es el de un comercio. */
     public function esComercio(): bool
     {
-        return Rol::query()->whereKey($this->input('rol_id'))->value('rol') === Rol::RESTRINGIDO;
+        return $this->rolElegido() === Rol::RESTRINGIDO;
+    }
+
+    /** Si el rol elegido es el de una integración de terceros. */
+    public function esIntegracion(): bool
+    {
+        return $this->rolElegido() === Rol::CLIENTE_API;
+    }
+
+    /**
+     * Si el rol elegido exige tener un cliente atado.
+     *
+     * Los dos lo exigen por motivos distintos —ver `rules()`— y la pregunta está una sola
+     * vez para que el formulario, la validación y el guardado no puedan discrepar.
+     */
+    public function necesitaClienteAsignado(): bool
+    {
+        return $this->esComercio() || $this->esIntegracion();
+    }
+
+    protected function rolElegido(): ?string
+    {
+        $rol = Rol::query()->whereKey($this->input('rol_id'))->value('rol');
+
+        return is_string($rol) ? $rol : null;
     }
 
     /**
@@ -114,7 +146,10 @@ class GuardarUsuarioRequest extends FormRequest
         return [
             'name' => 'nombre',
             'rol_id' => 'rol',
-            'cliente_restringido_id' => 'comercio',
+            // ⚠️ «Cliente» y no «comercio»: para una cuenta `restringido` es su comercio,
+            // pero para una integración es el cliente al que se le factura, y el mensaje de
+            // error lo lee la misma persona en las dos pantallas.
+            'cliente_asignado_id' => 'cliente',
         ];
     }
 }

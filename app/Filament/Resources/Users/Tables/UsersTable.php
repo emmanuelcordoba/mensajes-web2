@@ -53,7 +53,7 @@ class UsersTable
                     ->placeholder('Sin rol')
                     ->sortable(),
 
-                TextColumn::make('clienteRestringido.nombre_mostrado')
+                TextColumn::make('clienteAsignado.nombre_mostrado')
                     ->label('Comercio')
                     ->placeholder('—')
                     ->toggleable(),

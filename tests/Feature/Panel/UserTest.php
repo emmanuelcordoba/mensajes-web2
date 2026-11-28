@@ -182,7 +182,7 @@ test('a shop account needs a shop, and loses it when it stops being one', functi
         ])
         // Sin comercio no se puede: sin cliente no hay pertenencia que comprobar, y la
         // cuenta entraría al panel sin ver nada. Ver PANEL-6 y SEC-7.
-        ->assertSessionHasErrors('cliente_restringido_id');
+        ->assertSessionHasErrors('cliente_asignado_id');
 
     $cuenta = usuarioCon(Rol::RESTRINGIDO, $comercio);
 
@@ -195,7 +195,44 @@ test('a shop account needs a shop, and loses it when it stops being one', functi
         ])
         ->assertRedirect('/panel/users');
 
-    expect($cuenta->refresh()->cliente_restringido_id)->toBeNull();
+    expect($cuenta->refresh()->cliente_asignado_id)->toBeNull();
+});
+
+test('an integration account cannot be saved without a client either', function () {
+    /*
+    | ⚠️ **Por un motivo distinto al del comercio, y ése es el punto de API 5/7.** En un
+    | comercio el cliente dice QUÉ PEDIDOS VE; en una integración dice **a quién se le
+    | factura** lo que ese tercero carga por la API. Sin cliente, sus pedidos no salen en
+    | ningún reporte y no tienen a quién imputarse.
+    */
+    $cliente = Cliente::factory()->create();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->post('/panel/users', [
+            'name' => 'La integración',
+            'email' => 'integracion@mensajes.test',
+            'password' => 'una-contrasena-larga',
+            'password_confirmation' => 'una-contrasena-larga',
+            'rol_id' => idDelRolDelPanel(Rol::CLIENTE_API),
+        ])
+        ->assertSessionHasErrors('cliente_asignado_id');
+
+    expect(User::query()->where('email', 'integracion@mensajes.test')->exists())->toBeFalse();
+
+    // Y con cliente entra.
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->post('/panel/users', [
+            'name' => 'La integración',
+            'email' => 'integracion@mensajes.test',
+            'password' => 'una-contrasena-larga',
+            'password_confirmation' => 'una-contrasena-larga',
+            'rol_id' => idDelRolDelPanel(Rol::CLIENTE_API),
+            'cliente_asignado_id' => $cliente->id,
+        ])
+        ->assertRedirect('/panel/users');
+
+    expect(User::query()->where('email', 'integracion@mensajes.test')->sole()->cliente_asignado_id)
+        ->toBe($cliente->id);
 });
 
 test('only an administrator gives an account up, and never their own', function () {

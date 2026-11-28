@@ -10,7 +10,7 @@ use RuntimeException;
 /**
  * users. Va después de roles, porque la referencia, y antes de clientes.
  *
- * ⚠️ El nudo circular. `users.cliente_restringido_id` apunta a `clientes` y
+ * ⚠️ El nudo circular. `users.cliente_asignado_id` apunta a `clientes` y
  * `clientes.user_id` apunta a `users`. Acá la columna se carga en NULL y la
  * resuelve un UPDATE después de cargar clientes. Son 2 usuarios en producción,
  * pero el orden vale igual: la clave foránea existe desde la migración.
@@ -79,7 +79,7 @@ class Users extends Migrador
             'bloqueado' => self::texto($documento['bloqueado'] ?? null),
             'bloqueado_mensaje' => self::texto($documento['bloqueado_mensaje'] ?? null),
             'rol_id' => $this->rol($documento),
-            'cliente_restringido_id' => null,
+            'cliente_asignado_id' => null,
             'created_at' => Origen::fecha($documento['created_at'] ?? null),
             'updated_at' => Origen::fecha($documento['updated_at'] ?? null),
             'deleted_at' => Origen::fecha($documento['deleted_at'] ?? null),

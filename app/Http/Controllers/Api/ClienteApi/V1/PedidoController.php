@@ -208,9 +208,26 @@ class PedidoController extends Controller
                 ? Pedido::comoMonto((string) $declarado)
                 : null;
 
-            // ⚠️ Un pedido de esta API no tiene cliente: lo carga un tercero, no un comercio
-            // de la base. `cliente_id` queda en null, que es el caso del 57% de los pedidos.
-            $pedido->cliente_id = null;
+            /*
+            | A quién se le factura.
+            |
+            | ⚠️ **Antes era null a propósito y esa decisión se dio vuelta en API 5/7.** El
+            | comentario decía «un pedido de esta API no tiene cliente: lo carga un tercero, no
+            | un comercio de la base». Mientras la API no tuvo tráfico no molestó; con un
+            | tercero productivo sí: sus pedidos no salían en ningún reporte por cliente y no
+            | había dónde atar la facturación.
+            |
+            | ⚠️ **Y lo decide la credencial, no el cuerpo de la petición.** El tercero no
+            | elige a quién imputar: sale de la cuenta con la que entró. Si viniera en el
+            | cuerpo habría que decidir y validar quién puede imputarle a quién, o un tercero
+            | carga pedidos a nombre de otro comercio.
+            |
+            | Queda en null sólo si la cuenta no tiene cliente asignado, que para una cuenta
+            | nueva ya no puede pasar —el panel lo exige— pero sí en las cuatro cuentas
+            | `cliente_api` que venían de antes. Un pedido sin cliente sigue entrando: perder
+            | el alta sería peor que no saber a quién facturarle.
+            */
+            $pedido->cliente_id = $cuenta->cliente_asignado_id;
             $pedido->user_id = $cuenta->id;
 
             /*

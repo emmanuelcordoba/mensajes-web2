@@ -433,11 +433,11 @@ class Pedido extends Model
             return $query;
         }
 
-        if ($user->cliente_restringido_id === null) {
+        if ($user->cliente_asignado_id === null) {
             return $query->whereRaw('false');
         }
 
-        return $query->where('cliente_id', $user->cliente_restringido_id);
+        return $query->where('cliente_id', $user->cliente_asignado_id);
     }
 
     /**

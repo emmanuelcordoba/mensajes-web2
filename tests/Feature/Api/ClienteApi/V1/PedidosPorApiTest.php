@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Requests\Api\ClienteApi\V1\PeticionDeLaApi;
+use App\Models\Cliente;
 use App\Models\Configuracion;
 use App\Models\LogEstadoPedido;
 use App\Models\ParadaPedido;
@@ -734,6 +735,156 @@ test('without any credential there is no way in', function () {
     test()->withToken('1|nodeberiaservir')
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertUnauthorized();
+});
+
+// --------------------------------------- a quién se le factura el pedido (5/7)
+
+/*
+| El cliente del pedido.
+|
+| ⚠️ **Hasta API 5/7 un pedido de esta API no tenía cliente: `cliente_id` quedaba en null a
+| propósito.** Medido el 2026-11-26: de los 76 pedidos `api` que existen, 7 tienen cliente y
+| 69 no. Mientras la API no tuvo tráfico no molestó; con un tercero productivo sí, porque sus
+| pedidos no salen en ningún reporte por cliente y no hay dónde atar la facturación.
+|
+| ⚠️ **Lo decide la credencial, no el cuerpo.** El tercero no elige a quién imputar. Si
+| viniera en el cuerpo habría que decidir y validar quién puede imputarle a quién, o un
+| tercero carga pedidos a nombre de otro comercio.
+*/
+
+test('the order is billed to the client of the account that loaded it', function () {
+    googleContesta();
+
+    $cliente = Cliente::factory()->create(['nombre' => 'Farmacia del Centro']);
+    $cuenta = unaCuentaDeApi();
+    $cuenta->cliente_asignado_id = $cliente->id;
+    $cuenta->save();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    expect(Pedido::query()->sole()->cliente_id)->toBe($cliente->id);
+});
+
+test('and the body cannot choose another client', function () {
+    // ⚠️ Mandarlo no es un error de validación: es un campo que esta API no tiene, así que
+    // se ignora igual que el `costo`. Lo que importa es que NO se use.
+    googleContesta();
+
+    $mio = Cliente::factory()->create();
+    $ajeno = Cliente::factory()->create();
+    $cuenta = unaCuentaDeApi();
+    $cuenta->cliente_asignado_id = $mio->id;
+    $cuenta->save();
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta([
+            'cliente_id' => $ajeno->id,
+            'cliente' => $ajeno->id,
+        ]))
+        ->assertOk();
+
+    expect(Pedido::query()->sole()->cliente_id)->toBe($mio->id);
+});
+
+test('two integrations bill to their own clients', function () {
+    googleContesta();
+
+    $unCliente = Cliente::factory()->create();
+    $otroCliente = Cliente::factory()->create();
+
+    $una = unaCuentaDeApi();
+    $una->cliente_asignado_id = $unCliente->id;
+    $una->save();
+
+    $otra = User::factory()->create([
+        'rol_id' => Rol::query()->where('rol', Rol::CLIENTE_API)->value('id'),
+        'email' => 'otra-facturacion@example.test',
+        'cliente_asignado_id' => $otroCliente->id,
+    ]);
+
+    conCredencial($una)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+    conCredencial($otra)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    expect(Pedido::query()->orderBy('id')->pluck('cliente_id')->all())
+        ->toBe([$unCliente->id, $otroCliente->id]);
+});
+
+test('an account with no client still gets its order in', function () {
+    /*
+    | ⚠️ Para una cuenta nueva ya no puede pasar —el panel lo exige— pero sí en las cuatro
+    | cuentas `cliente_api` que venían de antes. Perder el alta sería peor que no saber a
+    | quién facturarle: el pedido entra con `cliente_id` en null, igual que el 57% de los
+    | pedidos del sistema.
+    */
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    expect($cuenta->cliente_asignado_id)->toBeNull();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    expect(Pedido::query()->sole()->cliente_id)->toBeNull();
+});
+
+test('the integration account itself never enters the client app', function () {
+    // La cuenta del tercero tiene rol `cliente_api`, que no entra a los endpoints de la app
+    // de clientes: eso lo fija SEC-13 y el `cliente_id` nuevo no lo cambia.
+    googleContesta();
+
+    $cliente = Cliente::factory()->create();
+    $cuenta = unaCuentaDeApi();
+    $cuenta->cliente_asignado_id = $cliente->id;
+    $cuenta->save();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    conCredencial($cuenta)->getJson('/api/clientesapp/getpedidos')->assertForbidden();
+});
+
+test('but the owner of that client does see them in the app, and that is on purpose', function () {
+    /*
+    | ⚠️ **La tarjeta daba por sentado lo contrario, y era falso.** Decía que la app de
+    | clientes no ve estos pedidos porque la cuenta del tercero tiene rol `cliente_api` y no
+    | entra a esos endpoints. Es cierto de ESA cuenta, pero no del dueño del cliente: la app
+    | lista por `cliente_id` —`PedidoDelClienteApp::suyos()`— y desde API 5/7 el pedido lo
+    | tiene. Medido, no leído.
+    |
+    | **Se decidió el 2026-11-28 dejarlo unificado**, porque es la misma empresa y esos
+    | pedidos son suyos: esconderle al dueño lo que es de él sería peor, y cambiaría el
+    | significado de «mis pedidos» en una app publicada.
+    |
+    | ⚠️ **Y arrastra una consecuencia que hay que documentar** (API 7/7): un pedido de la API
+    | nace `Aceptado`, que está en `ESTADOS_QUE_EL_CLIENTE_PUEDE_CANCELAR`, así que **desde el
+    | teléfono se puede cancelar un pedido que el sistema del tercero creó**. No es un agujero
+    | —es la misma entidad con dos canales— pero el tercero se entera recién cuando consulta
+    | el estado, así que su integración tiene que estar preparada para ver un pedido
+    | «Cancelado» que él no canceló.
+    */
+    googleContesta();
+
+    $cliente = Cliente::factory()->create();
+    $cuenta = unaCuentaDeApi();
+    $cuenta->cliente_asignado_id = $cliente->id;
+    $cuenta->save();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    $rolApp = Rol::query()->firstOrCreate(['rol' => Rol::CLIENTE_APP], ['display_rol' => 'Cliente app']);
+    $delTelefono = User::factory()->create(['rol_id' => $rolApp->id, 'email' => 'suya@example.test']);
+    $cliente->user_id = $delTelefono->id;
+    $cliente->save();
+
+    app('auth')->forgetGuards();
+
+    $respuesta = test()->actingAs($delTelefono, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos'))->toHaveCount(1)
+        ->and($respuesta->json('pedidos.0.numero'))->toBe(Pedido::query()->sole()->numero);
+
+    // Y lo puede cancelar, que es la mitad incómoda de la decisión.
+    expect(Pedido::query()->sole()->loPuedeCancelarElCliente())->toBeTrue();
 });
 
 // ------------------------------------------------- qué lleva el paquete (6/7)

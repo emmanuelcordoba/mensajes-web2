@@ -125,7 +125,7 @@ test('a user is stored with the email normalised, which is what the check demand
         ->and($fila['rol_id'])->toBe(3)
         ->and($fila['created_at'])->toBe('2020-09-13 12:26:40.123+00')
         // El nudo circular: se resuelve después de cargar clientes.
-        ->and($fila['cliente_restringido_id'])->toBeNull()
+        ->and($fila['cliente_asignado_id'])->toBeNull()
         // Columnas nuevas, sin equivalente viejo.
         ->and($fila['codigo_generado_at'])->toBeNull();
 });

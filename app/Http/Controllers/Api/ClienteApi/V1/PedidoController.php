@@ -139,11 +139,31 @@ class PedidoController extends Controller
             $cotizacion = $this->cotizaciones->para($datos);
         } catch (MapaNoDisponible $e) {
             $mapasCaidos = true;
-            $cotizacion = $sinCotizar;
+
+            /*
+            | ⚠️ **Lo que ya estaba resuelto se conserva, y antes se tiraba.** Acá decía
+            | `$cotizacion = $sinCotizar`, que pisa `origen` y `destino` con null: cuando lo
+            | que se caía era la RUTA —no la geocodificación—, los dos extremos ya habían
+            | vuelto con sus coordenadas y su `place_id`, y se descartaban. El pedido se
+            | guardaba **sin ninguna parada habiendo pagado tres llamadas a Google**, y esas
+            | paradas son lo que después deja recotizarlo desde el panel sin volver a
+            | geocodificar y lo que lo hace repetible: un pedido nacido en una caída de
+            | Directions quedaba tan pelado como uno de 2020.
+            |
+            | Con Google entero caído siguen siendo null los dos, que es lo correcto, y el
+            | pedido entra sin paradas.
+            */
+            $cotizacion = [...$sinCotizar, 'origen' => $e->origen, 'destino' => $e->destino];
 
             Log::warning('Alta por API sin cotización automática', [
                 'user_id' => $cuenta->id,
                 'motivo' => $e->getMessage(),
+                // Qué se alcanzó a resolver antes de la caída: distingue «se cayó la
+                // geocodificación» de «se cayó la ruta» sin tener que deducirlo.
+                'extremos_resueltos' => array_keys(array_filter([
+                    'origen' => $e->origen !== null,
+                    'destino' => $e->destino !== null,
+                ])),
             ]);
         }
 
@@ -171,6 +191,22 @@ class PedidoController extends Controller
             $garantia = $datos['envia_dinero_monto'] ?? null;
             $pedido->garantia = is_numeric($garantia) ? Pedido::comoMonto((string) $garantia) : null;
             $pedido->valor = $cotizacion['costo'];
+
+            /*
+            | Qué lleva el paquete.
+            |
+            | ⚠️ **Antes se recibían y se tiraban**: el alta contestaba 200 y los tres
+            | quedaban en null, así que el pedido llegaba al cadete sin decir qué iba a llevar
+            | ni cuánto pesaba y el consumidor creía haberlo mandado. Las tres columnas ya
+            | existían y la app de clientes las usa; lo único que faltaba era leerlas acá.
+            */
+            $pedido->tipo_paquete = $datos['tipo_paquete'] ?? null;
+            $pedido->peso_paquete = $datos['peso_paquete'] ?? null;
+
+            $declarado = $datos['valor_declarado'] ?? null;
+            $pedido->valor_declarado = is_numeric($declarado)
+                ? Pedido::comoMonto((string) $declarado)
+                : null;
 
             // ⚠️ Un pedido de esta API no tiene cliente: lo carga un tercero, no un comercio
             // de la base. `cliente_id` queda en null, que es el caso del 57% de los pedidos.

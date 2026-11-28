@@ -3,6 +3,7 @@
 use App\Http\Requests\Api\ClienteApi\V1\PeticionDeLaApi;
 use App\Models\Configuracion;
 use App\Models\LogEstadoPedido;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
@@ -10,6 +11,7 @@ use App\Services\Cotizador;
 use App\Services\CredencialDeIntegracion;
 use App\Services\GoogleMaps;
 use App\Support\Monto;
+use App\Support\Paquete;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -732,6 +734,231 @@ test('without any credential there is no way in', function () {
     test()->withToken('1|nodeberiaservir')
         ->postJson('/api/clientesapi/pedidos/cotizar', elViaje())
         ->assertUnauthorized();
+});
+
+// ------------------------------------------------- qué lleva el paquete (6/7)
+
+/*
+| Los tres campos que el alta recibía y tiraba.
+|
+| ⚠️ **Medido el 2026-11-26: mandando `tipo_paquete`, `peso_paquete` y `valor_declarado` el
+| alta contestaba 200 y los tres quedaban en null.** No se validaban ni se rechazaban: se
+| descartaban. La app de clientes sí los manda y los guarda, así que **un pedido de la API
+| llegaba al cadete sin decir qué iba a llevar ni cuánto pesaba**, y el consumidor creía
+| haberlo mandado.
+*/
+
+test('what the package carries is saved, and comes back', function () {
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $respuesta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta([
+            'tipo_paquete' => 'Productos frágiles',
+            'peso_paquete' => 'Entre 10 y 20 kg',
+            'valor_declarado' => '85000',
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->tipo_paquete)->toBe('Productos frágiles')
+        ->and($pedido->peso_paquete)->toBe('Entre 10 y 20 kg')
+        ->and($pedido->valor_declarado)->toBe('85000.00')
+        // Y vuelven en la respuesta, que es cómo el consumidor confirma que llegaron.
+        ->and($respuesta->json('pedido.tipo_paquete'))->toBe('Productos frágiles')
+        ->and($respuesta->json('pedido.peso_paquete'))->toBe('Entre 10 y 20 kg')
+        ->and($respuesta->json('pedido.valor_declarado'))->toBe('85000');
+});
+
+test('the three stay optional, like before', function () {
+    // El alta más simple sigue siendo la de siempre: nada de esto es obligatorio.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->tipo_paquete)->toBeNull()
+        ->and($pedido->peso_paquete)->toBeNull()
+        ->and($pedido->valor_declarado)->toBeNull();
+});
+
+test('a package type or weight outside the list is refused, and says which ones there are', function (string $campo, string $valor) {
+    /*
+    | ⚠️ **Lista cerrada y no texto libre**, al revés que en el alta de la app. La app manda
+    | lo que la persona eligió de dos grupos de radios; un consumidor externo escribe lo que
+    | quiere, y un «paquetito» en la columna es un valor que el panel y el teléfono del cadete
+    | no saben mostrar — y nadie se entera hasta que el cadete abre el pedido.
+    */
+    Http::fake();
+    $cuenta = unaCuentaDeApi();
+
+    $respuesta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta([$campo => $valor]))
+        ->assertStatus(422);
+
+    // El mensaje trae la lista: el `in` de Laravel sólo dice que el valor es inválido, y de
+    // un endpoint externo se espera que diga cuáles se aceptan.
+    expect($respuesta->json('error.'.$campo.'.0'))->toContain('Documentos')
+        ->and(Pedido::query()->count())->toBe(0);
+})->with([
+    'un tipo inventado' => ['tipo_paquete', 'Paquetito'],
+    'un tipo con otra capitalización' => ['tipo_paquete', 'documentos'],
+]);
+
+test('and so is a weight outside its own list', function () {
+    Http::fake();
+    $cuenta = unaCuentaDeApi();
+
+    $respuesta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['peso_paquete' => 'Mas de 100 kg']))
+        ->assertStatus(422);
+
+    expect($respuesta->json('error.peso_paquete.0'))->toContain('Hasta 10 kg');
+});
+
+test('the four types and the two weights of the app all get in', function () {
+    // ⚠️ Las listas se midieron contra los 971.357 pedidos de producción y coinciden con los
+    // radios de la app. Esta prueba es la que avisa si alguna se desincroniza.
+    $cuenta = unaCuentaDeApi();
+
+    foreach (Paquete::TIPOS as $tipo) {
+        foreach (Paquete::PESOS as $peso) {
+            googleContesta();
+
+            conCredencial($cuenta)
+                ->postJson('/api/clientesapi/pedidos', elAlta([
+                    'tipo_paquete' => $tipo,
+                    'peso_paquete' => $peso,
+                ]))
+                ->assertOk();
+        }
+    }
+
+    expect(Pedido::query()->count())->toBe(count(Paquete::TIPOS) * count(Paquete::PESOS));
+});
+
+test('the declared value has the same ceiling as the other money', function () {
+    // Es `numeric(12,2)` como las otras dos columnas de plata. Ver API 2/7.
+    Http::fake();
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta([
+            'valor_declarado' => bcadd(Monto::maximo(), '0.01', 2),
+        ]))
+        ->assertStatus(422);
+
+    expect(Pedido::query()->count())->toBe(0);
+});
+
+// --------------------------------- lo que ya se resolvió no se tira (6/7)
+
+/*
+| La caída parcial de Google.
+|
+| ⚠️ **Medido el 2026-11-26 con las dos geocodificaciones OK y Directions en 500: el pedido
+| entraba «Sin asignar», sin precio y CON 0 PARADAS, habiendo pagado tres llamadas.** El
+| `catch` del alta reemplazaba la cotización entera por nulos, así que los dos extremos —que
+| ya habían vuelto con sus coordenadas y su `place_id`— se descartaban.
+|
+| ⚠️ Lo que se perdía no es cosmético: esas paradas son lo que deja recotizar el pedido desde
+| el panel sin volver a geocodificar, y lo que lo hace repetible.
+*/
+
+test('when only Directions falls, the order keeps its two stops', function () {
+    Http::fake([
+        GoogleMaps::GEOCODING.'*' => Http::response(unaGeocodificacion()),
+        GoogleMaps::DIRECTIONS.'*' => Http::response('', 500),
+    ]);
+
+    $cuenta = unaCuentaDeApi();
+
+    $respuesta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    // Entra sin precio, para que lo cotice una persona: eso no cambia.
+    expect($respuesta->json('pedido.estado'))->toBe(Pedido::ESTADO_SIN_ASIGNAR)
+        ->and($pedido->valor)->toBeNull()
+        // Y con las dos paradas, que es lo que antes se tiraba.
+        ->and($pedido->paradas()->count())->toBe(2);
+
+    $paradas = $pedido->paradas()->orderBy('orden')->get();
+
+    expect($paradas->pluck('localidad')->all())
+        ->toBe(['San Miguel de Tucumán', 'San Miguel de Tucumán'])
+        ->and($paradas->every(fn ($parada): bool => $parada->place_id !== null))->toBeTrue()
+        ->and($paradas->every(fn ($parada): bool => $parada->lat !== null))->toBeTrue();
+});
+
+test('and with the whole of Google down it still gets in without stops', function () {
+    // ⚠️ El caso que ya estaba fijado y que NO cambia: si se cae la primera geocodificación,
+    // no hay nada resuelto y una parada sin dirección ni coordenadas no diría nada.
+    Http::fake([GoogleMaps::GEOCODING.'*' => Http::response('', 500)]);
+
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    expect(Pedido::query()->sole()->paradas()->count())->toBe(0);
+});
+
+test('if the second geocoding falls, the first one is still kept', function () {
+    /*
+    | ⚠️ El caso del medio, que no es ninguno de los dos anteriores: el origen ya volvió
+    | resuelto y el destino no. Se guarda la parada que existe. Por eso los dos extremos se
+    | registran por separado y por eso el `orden` importa: una sola parada no puede
+    | confundirse con «de acá salió».
+    */
+    Http::fake([
+        GoogleMaps::GEOCODING.'*' => Http::sequence()
+            ->push(unaGeocodificacion())
+            ->push(null, 500),
+        GoogleMaps::DIRECTIONS.'*' => Http::response(unaRuta()),
+    ]);
+
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)->postJson('/api/clientesapi/pedidos', elAlta())->assertOk();
+
+    $paradas = Pedido::query()->sole()->paradas()->get();
+
+    expect($paradas)->toHaveCount(1)
+        ->and($paradas->first()->orden)->toBe(ParadaPedido::ORDEN_DEL_ORIGEN);
+});
+
+test('with coordinates and Directions down, the address is the one Google returned', function () {
+    // ⚠️ Es la otra cosa que se recupera: `direccionParaGuardar()` sólo puede usar la
+    // dirección formateada si la ubicación sobrevivió a la caída. Antes caía al
+    // «lat,lng» de respaldo, que es una dirección que nadie lee.
+    Http::fake([
+        GoogleMaps::GEOCODING.'*' => Http::response(unaGeocodificacion(
+            direccion: 'Muñecas 500, San Miguel de Tucumán, Tucumán, Argentina',
+        )),
+        GoogleMaps::DIRECTIONS.'*' => Http::response('', 500),
+    ]);
+
+    $cuenta = unaCuentaDeApi();
+
+    conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', [
+            'origen' => 'Panadería La Esquina',
+            'destino' => 'Ana Gómez',
+            'destino_telefono' => '3815551234',
+            'origen_lat' => '-26.8241',
+            'origen_lng' => '-65.2226',
+            'destino_lat' => '-26.8300',
+            'destino_lng' => '-65.2100',
+        ])
+        ->assertOk();
+
+    expect(Pedido::query()->sole()->direccion)
+        ->toBe('Muñecas 500, San Miguel de Tucumán, Tucumán, Argentina');
 });
 
 // ------------------------------------------------ leer el estado del pedido (4/7)

@@ -56,6 +56,12 @@ class PedidoDeLaApi extends JsonResource
             'gastronomia' => $this->gastronomia,
             'retorno_origen' => $this->retorno_origen,
             'envia_dinero_monto' => Pedido::montoParaMostrar($this->garantia),
+
+            // Vuelven los tres que antes el alta descartaba en silencio: es cómo el consumidor
+            // confirma que de verdad llegaron. Ver API 6/7.
+            'tipo_paquete' => $this->tipo_paquete,
+            'peso_paquete' => $this->peso_paquete,
+            'valor_declarado' => Pedido::montoParaMostrar($this->valor_declarado),
             // Null cuando el servicio de mapas no estaba: el pedido entró sin precio para que
             // lo cotice una persona.
             'costo' => Pedido::montoParaMostrar($this->valor),

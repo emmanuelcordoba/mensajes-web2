@@ -4,6 +4,8 @@ namespace App\Http\Requests\Api\ClienteApi\V1;
 
 use App\Models\Pedido;
 use App\Services\Cotizador;
+use App\Support\Paquete;
+use Illuminate\Validation\Rule;
 
 /**
  * Lo que hace falta para dar de alta un pedido por la API.
@@ -34,6 +36,27 @@ class CrearPedidoPorApiRequest extends PeticionDeLaApi
             'gastronomia' => ['nullable', 'boolean'],
             'retorno_origen' => ['nullable', 'boolean'],
             'envia_dinero_monto' => ['nullable', 'numeric', 'min:1', $this->topeDeLaGarantia()],
+
+            /*
+            | Qué va en el paquete, que hasta ahora se tiraba en silencio.
+            |
+            | ⚠️ **Se mandaban y el alta contestaba 200 con los tres en null.** No se
+            | validaban ni se rechazaban: se descartaban. O sea que un pedido de la API
+            | llegaba al cadete **sin decir qué iba a llevar ni cuánto pesaba**, y el
+            | consumidor creía que lo había mandado.
+            |
+            | ⚠️ **Lista cerrada y no texto libre**, al revés que en el alta de la app. La app
+            | manda lo que la persona eligió de dos grupos de radios; un consumidor externo
+            | escribe lo que quiere, y un «paquetito» en la columna es un valor que el panel y
+            | el teléfono del cadete no saben mostrar. Ver `Support\Paquete`.
+            */
+            'tipo_paquete' => ['nullable', Rule::in(Paquete::TIPOS)],
+            'peso_paquete' => ['nullable', Rule::in(Paquete::PESOS)],
+
+            // El mismo techo que la garantía, por la misma razón: es `numeric(12,2)`. Acá va
+            // el de la columna y no el de la tarifa, porque el valor declarado sólo se
+            // guarda — no mueve el precio. Ver API 2/7.
+            'valor_declarado' => ['nullable', 'numeric', 'min:1', $this->topeDelMonto()],
 
             /*
             | La referencia con la que el consumidor nombra a su propio pedido, y que hace que
@@ -116,6 +139,15 @@ class CrearPedidoPorApiRequest extends PeticionDeLaApi
                 .'mandá un valor o no mandes el campo.',
             'referencia_externa.max' => 'La referencia externa no puede pasar de '
                 .Pedido::LARGO_DE_REFERENCIA_EXTERNA.' caracteres.',
+
+            // ⚠️ El mensaje dice la lista entera. El `in` de Laravel dice sólo que el valor es
+            // inválido, y de un endpoint externo se espera que el error diga cuáles se
+            // aceptan: es el mismo criterio que los mensajes de las localidades.
+            'tipo_paquete.in' => 'El tipo de paquete tiene que ser uno de: '
+                .Paquete::tiposComoTexto().'.',
+            'peso_paquete.in' => 'El peso del paquete tiene que ser uno de: '
+                .Paquete::pesosComoTexto().'.',
+            ...$this->mensajeDelTope('valor_declarado'),
         ];
     }
 

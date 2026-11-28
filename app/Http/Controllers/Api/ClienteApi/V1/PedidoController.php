@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\CotizacionDeViaje;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -35,6 +36,18 @@ use Illuminate\Support\Facades\Log;
  * `CotizacionDeViaje`, así que el que se muestra al cotizar es el que queda al dar de alta. Es
  * la diferencia con el alta de la app de clientes, que acepta el `costo` del teléfono: ver
  * COT-1.
+ *
+ * ⚠️ **Y desde API 4/7 también se puede leer.** Hasta entonces el tercero daba de alta el
+ * pedido y no sabía nunca más nada: `GET pedidos` contestaba 405 y `GET pedidos/{id}`, 404.
+ * Para una API sin tráfico desde 2021 alcanzaba; para una integración productiva no, porque
+ * el consumidor no podía enterarse de que se asignó, de que se entregó, **ni de cuánto
+ * salió** cuando el pedido entró sin precio porque el mapa estaba caído — y ese caso existe
+ * a propósito, acá abajo.
+ *
+ * ⚠️ **Se consulta, no se avisa.** Se evaluó un webhook y se descartó por ahora: trae
+ * reintentos, firma del payload, qué hacer cuando la URL del tercero está caída, y una
+ * llamada saliente en el camino de cada cambio de estado. Si el polling resulta insuficiente
+ * en uso, el webhook es su propia tarjeta.
  *
  * ⚠️ **Los dos endpoints tratan la caída de Google distinto, y es a propósito.** Cotizar
  * contesta 503: lo único que hace es dar un precio, así que no hay a qué caer y conviene
@@ -263,6 +276,67 @@ class PedidoController extends Controller
     }
 
     /**
+     * El estado de un pedido, por nuestro id.
+     *
+     * ⚠️ **Un pedido de otra cuenta contesta 404 y no 403.** Es un id correlativo en la URL:
+     * un 403 confirmaría que ese pedido existe, y con eso se recorre la tabla contando
+     * pedidos ajenos. El mismo criterio que ya aplican los tres endpoints de la app de
+     * clientes, y el motivo por el que SEC-15 fue lo que fue.
+     *
+     * ⚠️ **No hay `Route::model` ni binding implícito**, y eso es lo que hace que el 404 sea
+     * por construcción y no por acordarse: el binding buscaría el pedido por id y recién
+     * después habría que comprobar de quién es, así que el día que alguien olvide esa segunda
+     * línea el endpoint pasa a contestar pedidos ajenos. Acá la consulta no puede encontrar lo
+     * que no es de esa cuenta.
+     */
+    public function show(Request $peticion, int $pedido): JsonResponse
+    {
+        $cuenta = $peticion->user();
+
+        if (! $cuenta instanceof User) {
+            return self::error('No hay una cuenta autenticada.', 401);
+        }
+
+        $suyo = Pedido::query()
+            ->where('user_id', $cuenta->id)
+            ->whereKey($pedido)
+            ->first();
+
+        return $suyo === null
+            ? self::error('No existe ese pedido.', 404)
+            : self::elPedido($suyo, distancia: null);
+    }
+
+    /**
+     * El mismo estado, pero por la referencia que le puso el consumidor.
+     *
+     * ⚠️ **Existe para que el tercero no tenga que guardar nuestro id.** Es la otra mitad de
+     * por qué la referencia de API 3/7 es un campo del cuerpo y no una cabecera
+     * `Idempotency-Key`: una cabecera sirve para desduplicar y nada más, un campo además se
+     * puede consultar.
+     *
+     * ⚠️ Busca lo mismo que el índice único: de esa cuenta y sin borrar. O sea que **de un
+     * pedido cancelado la referencia deja de encontrar nada**, que es coherente con que
+     * cancelarlo libere la referencia para volver a usarla. Ver la migración.
+     */
+    public function porReferencia(Request $peticion, string $referencia): JsonResponse
+    {
+        $cuenta = $peticion->user();
+
+        if (! $cuenta instanceof User) {
+            return self::error('No hay una cuenta autenticada.', 401);
+        }
+
+        // El mismo recorte que al dar de alta: si no, `" A-1"` no encontraría el pedido que
+        // se guardó como `"A-1"` y el consumidor concluiría que no existe.
+        $suyo = self::elDeLaReferencia($cuenta, trim($referencia));
+
+        return $suyo === null
+            ? self::error('No existe un pedido con esa referencia.', 404)
+            : self::elPedido($suyo, distancia: null);
+    }
+
+    /**
      * El pedido ya creado, en la forma en la que esta API lo contesta.
      *
      * ⚠️ **Un reenvío contesta 200 con el pedido original, no 409.** Para el consumidor el
@@ -270,10 +344,10 @@ class PedidoController extends Controller
      * distinta para un caso que, desde su lado, no se distingue de un éxito: su primera
      * petición puede haber llegado perfectamente y haberse perdido sólo la respuesta.
      *
-     * ⚠️ **Lo único que un reenvío no puede devolver es `distancia`**, porque no se guarda en
-     * ninguna columna: era un dato de la cotización, no del pedido. Viene en null. Quien la
-     * necesite la tiene en la respuesta del alta que sí llegó, o la vuelve a pedir por
-     * `pedidos/cotizar`, que no crea nada.
+     * ⚠️ **`distancia` sólo la trae el alta que de verdad creó el pedido**, porque no se
+     * guarda en ninguna columna: era un dato de la cotización, no del pedido. Un reenvío y
+     * una consulta la devuelven en null. Quien la necesite la tiene en la respuesta del alta
+     * que sí llegó, o la vuelve a pedir por `pedidos/cotizar`, que no crea nada.
      */
     protected static function elPedido(Pedido $pedido, ?int $distancia): JsonResponse
     {

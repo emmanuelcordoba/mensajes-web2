@@ -734,6 +734,203 @@ test('without any credential there is no way in', function () {
         ->assertUnauthorized();
 });
 
+// ------------------------------------------------ leer el estado del pedido (4/7)
+
+/*
+| La consulta.
+|
+| ⚠️ **Medido el 2026-11-26: `GET pedidos` daba 405 y `GET pedidos/{id}` daba 404.** El
+| tercero daba de alta el pedido y no sabía nunca más nada: ni que se asignó, ni que se
+| entregó, **ni cuánto salió** cuando entró sin precio porque el mapa estaba caído — y ese
+| caso existe a propósito.
+|
+| Lo que estas pruebas fijan, además de que se pueda leer: que un pedido ajeno dé 404 y no
+| 403, y que el `estado` que viaja sea el crudo del servidor.
+*/
+
+test('a third party reads its own order', function () {
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $alta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertOk();
+
+    $id = $alta->json('pedido.id');
+
+    $consulta = conCredencial($cuenta)
+        ->getJson('/api/clientesapi/pedidos/'.$id)
+        ->assertOk();
+
+    expect($consulta->json('ok'))->toBeTrue()
+        ->and($consulta->json('pedido.id'))->toBe($id)
+        ->and($consulta->json('pedido.numero'))->toBe($alta->json('pedido.numero'))
+        ->and($consulta->json('pedido.estado'))->toBe(Pedido::ESTADO_ACEPTADO);
+});
+
+test('and sees the state and the cost as they are now, not as they were', function () {
+    /*
+    | ⚠️ **Es el motivo de la tarjeta, no un detalle.** Un pedido que entra cuando el mapa
+    | está caído nace sin precio y en «Sin asignar» para que lo cotice una persona; sin
+    | consulta, el tercero no tenía manera de enterarse de cuánto le salió. Acá se simula lo
+    | que hace esa persona desde el panel y se comprueba que la consulta lo refleje.
+    */
+    Http::fake([GoogleMaps::GEOCODING.'*' => Http::response('', 500)]);
+    $cuenta = unaCuentaDeApi();
+
+    $alta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertOk();
+
+    expect($alta->json('pedido.estado'))->toBe(Pedido::ESTADO_SIN_ASIGNAR)
+        ->and($alta->json('pedido.costo'))->toBeNull();
+
+    // Lo que haría el mostrador: le pone precio y le asigna un cadete.
+    $pedido = Pedido::query()->sole();
+    $pedido->valor = '4500.00';
+    $pedido->estado = Pedido::ESTADO_ASIGNADO;
+    $pedido->save();
+
+    $consulta = conCredencial($cuenta)
+        ->getJson('/api/clientesapi/pedidos/'.$pedido->id)
+        ->assertOk();
+
+    expect($consulta->json('pedido.estado'))->toBe(Pedido::ESTADO_ASIGNADO)
+        ->and($consulta->json('pedido.costo'))->toBe('4500');
+});
+
+test('the order of another account answers 404, not 403', function () {
+    /*
+    | ⚠️ **La diferencia no es cosmética.** Es un id correlativo en la URL: un 403 confirma
+    | que ese pedido existe, y con eso se recorre la tabla contando los pedidos de los demás.
+    | Es el mismo criterio de los tres endpoints de la app de clientes, y es de lo que se
+    | aprendió en SEC-15.
+    */
+    googleContesta();
+    $mia = unaCuentaDeApi();
+    $ajena = User::factory()->create([
+        'rol_id' => Rol::query()->where('rol', Rol::CLIENTE_API)->value('id'),
+        'email' => 'la-de-al-lado@example.test',
+    ]);
+
+    $suyo = conCredencial($ajena)
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertOk()
+        ->json('pedido.id');
+
+    $respuesta = conCredencial($mia)
+        ->getJson('/api/clientesapi/pedidos/'.$suyo)
+        ->assertNotFound();
+
+    expect($respuesta->json('code'))->toBe(404)
+        // Y el cuerpo no distingue «no es tuyo» de «no existe», que es la mitad del asunto.
+        ->and($respuesta->json('error'))->toBe('No existe ese pedido.');
+});
+
+test('and one that does not exist answers the same thing', function () {
+    Http::fake();
+    $cuenta = unaCuentaDeApi();
+
+    $respuesta = conCredencial($cuenta)
+        ->getJson('/api/clientesapi/pedidos/999999')
+        ->assertNotFound();
+
+    expect($respuesta->json('error'))->toBe('No existe ese pedido.');
+});
+
+test('a pedido of the counter is not readable by the API either', function () {
+    // Un pedido cargado desde el mostrador no tiene `user_id` de la integración, así que no
+    // es «de esa cuenta» y no se lee. Es la misma consulta: nada especial para este caso.
+    Http::fake();
+    $cuenta = unaCuentaDeApi();
+    $delMostrador = Pedido::factory()->create(['plataforma_origen' => Pedido::PLATAFORMA_WEB]);
+
+    conCredencial($cuenta)
+        ->getJson('/api/clientesapi/pedidos/'.$delMostrador->id)
+        ->assertNotFound();
+});
+
+test('it can also be read by the reference the consumer gave it', function () {
+    // ⚠️ Es la otra mitad de por qué la referencia de 3/7 es un campo y no una cabecera: una
+    // cabecera sirve para desduplicar y nada más, un campo además se consulta. Así el tercero
+    // no tiene que guardar nuestro id.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $alta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'ORD-5512']))
+        ->assertOk();
+
+    $consulta = conCredencial($cuenta)
+        ->getJson('/api/clientesapi/pedidos/referencia/ORD-5512')
+        ->assertOk();
+
+    expect($consulta->json('pedido.id'))->toBe($alta->json('pedido.id'))
+        ->and($consulta->json('pedido.referencia_externa'))->toBe('ORD-5512');
+});
+
+test('a numeric reference is not confused with our id', function () {
+    /*
+    | ⚠️ **Es el motivo de que la referencia tenga su propia ruta.** Un tercero que numera sus
+    | pedidos de a uno manda `1`: si la referencia compartiera `pedidos/{pedido}`, `pedidos/1`
+    | sería ambiguo entre su primer pedido y el pedido 1 de la base, que es de otro.
+    */
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $alta = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => '1']))
+        ->assertOk();
+
+    $id = $alta->json('pedido.id');
+
+    // Por la referencia «1» se llega a SU pedido, cualquiera sea nuestro id.
+    expect(conCredencial($cuenta)->getJson('/api/clientesapi/pedidos/referencia/1')->json('pedido.id'))
+        ->toBe($id);
+
+    // Y `pedidos/1` sigue siendo el id 1, que no es el suyo salvo casualidad.
+    $porId = conCredencial($cuenta)->getJson('/api/clientesapi/pedidos/1');
+
+    expect($porId->status())->toBe($id === 1 ? 200 : 404);
+});
+
+test('the reference of another account is not found either', function () {
+    googleContesta();
+    $mia = unaCuentaDeApi();
+    $ajena = User::factory()->create([
+        'rol_id' => Rol::query()->where('rol', Rol::CLIENTE_API)->value('id'),
+        'email' => 'la-de-enfrente@example.test',
+    ]);
+
+    conCredencial($ajena)
+        ->postJson('/api/clientesapi/pedidos', elAlta(['referencia_externa' => 'SUYA-1']))
+        ->assertOk();
+
+    conCredencial($mia)
+        ->getJson('/api/clientesapi/pedidos/referencia/SUYA-1')
+        ->assertNotFound();
+});
+
+test('reading needs its own permission', function () {
+    // Una credencial emitida para cotizar y crear no lee: es para lo que `pedidos:leer`
+    // existía desde 1/7, cuando todavía no tenía endpoint.
+    googleContesta();
+    $cuenta = unaCuentaDeApi();
+
+    $id = conCredencial($cuenta)
+        ->postJson('/api/clientesapi/pedidos', elAlta())
+        ->assertOk()
+        ->json('pedido.id');
+
+    conCredencial($cuenta, [CredencialDeIntegracion::COTIZAR, CredencialDeIntegracion::CREAR])
+        ->getJson('/api/clientesapi/pedidos/'.$id)
+        ->assertForbidden();
+
+    conCredencial($cuenta, [CredencialDeIntegracion::LEER])
+        ->getJson('/api/clientesapi/pedidos/'.$id)
+        ->assertOk();
+});
+
 // --------------------------------------------- que un reintento no duplique (3/7)
 
 /*

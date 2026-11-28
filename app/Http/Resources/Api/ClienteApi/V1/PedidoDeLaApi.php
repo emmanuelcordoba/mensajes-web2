@@ -18,6 +18,18 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * ⚠️ **`cadete_id` y `user_id` no salen.** Quién lo lleva es un dato interno; el consumidor
  * tiene el número de pedido para preguntar por teléfono.
  *
+ * ⚠️ **`estado` es el valor CRUDO del servidor, y es parte del contrato.** Son los de
+ * `Pedido::ESTADO_*` tal cual: «Sin asignar», «Aceptado», «Asignado», «En curso»,
+ * «Finalizado», «Rechazado», «Cancelado». No son los cinco agrupados que ve el cliente en la
+ * app —ésos son el texto de una pantalla y cambian cuando cambia la pantalla—: un consumidor
+ * externo necesita el valor estable, aunque sea en castellano y con espacios. La lista cerrada
+ * va en la documentación (API 7/7).
+ *
+ * ⚠️ **Y `costo` puede venir en null y después tener valor.** Un pedido que entró cuando
+ * Google estaba caído nace sin precio para que lo cotice una persona (ver
+ * `PedidoController::store`), así que es exactamente uno de los motivos por los que el
+ * consumidor necesita poder consultar: el precio aparece más tarde.
+ *
  * @mixin Pedido
  */
 class PedidoDeLaApi extends JsonResource

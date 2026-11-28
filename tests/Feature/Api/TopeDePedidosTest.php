@@ -4,6 +4,7 @@ use App\Models\Cadete;
 use App\Models\Rol;
 use App\Models\User;
 use App\Providers\AppServiceProvider;
+use App\Services\CredencialDeIntegracion;
 use Illuminate\Support\Facades\Log;
 
 /*
@@ -196,6 +197,86 @@ test('the location has its own smaller bucket', function () {
     }
 
     expect(mandarUbicacion($token))->toBe(429);
+});
+
+// ------------------------------------------ el balde de las consultas de la API (4/7)
+
+/*
+| Las consultas de la integración.
+|
+| ⚠️ **Es el problema del móvil 1716 otra vez, en otra puerta.** Un tercero consulta el
+| estado de sus pedidos mucho más seguido de lo que los carga, así que con el balde
+| compartido se come su propio presupuesto y después no puede dar de alta. La promesa que
+| hace falta es «ninguna cantidad de consultas te impide cargar un pedido».
+|
+| ⚠️ **Y por eso este balde NO descuenta del general**, a diferencia del de la ubicación: con
+| diez por minuto, lo que la ubicación le saca a los 120 es ruido; con sesenta consultas sería
+| la mitad del presupuesto. Ver `AppServiceProvider`.
+*/
+
+const CONSULTAS_DE_LA_API_POR_MINUTO = AppServiceProvider::CONSULTAS_DE_LA_API_POR_MINUTO;
+
+function unaIntegracionConToken(string $email): string
+{
+    $rol = Rol::query()->firstOrCreate(['rol' => Rol::CLIENTE_API], ['display_rol' => 'Cliente API']);
+    $cuenta = User::factory()->create(['rol_id' => $rol->id, 'email' => $email]);
+
+    return (new CredencialDeIntegracion)
+        ->emitir($cuenta, 'Pruebas', array_keys(CredencialDeIntegracion::PERMISOS))
+        ->plainTextToken;
+}
+
+/** Consultar un pedido que no existe: contesta 404, y gasta balde igual. */
+function consultarUnPedido(string $token): int
+{
+    comoUnPedidoNuevo();
+
+    return test()->withToken($token)->getJson('/api/clientesapi/pedidos/999999')->getStatusCode();
+}
+
+/** Cotizar, que comparte el balde general con el alta. */
+function cotizarPorLaApi(string $token): int
+{
+    comoUnPedidoNuevo();
+
+    return test()->withToken($token)->postJson('/api/clientesapi/pedidos/cotizar', [])->getStatusCode();
+}
+
+test('the API queries have their own bucket', function () {
+    $token = unaIntegracionConToken('tope-consultas@example.test');
+
+    for ($i = 0; $i < CONSULTAS_DE_LA_API_POR_MINUTO; $i++) {
+        expect(consultarUnPedido($token))->toBe(404);
+    }
+
+    expect(consultarUnPedido($token))->toBe(429);
+});
+
+test('and running out of queries does not stop the integration from loading orders', function () {
+    // ⚠️ Es el criterio de la tarjeta, y lo único que de verdad hay que no romper acá.
+    $token = unaIntegracionConToken('tope-consultas-alta@example.test');
+
+    for ($i = 0; $i < CONSULTAS_DE_LA_API_POR_MINUTO + 1; $i++) {
+        consultarUnPedido($token);
+    }
+
+    expect(consultarUnPedido($token))->toBe(429)
+        // El alta no se enteró: 422 porque el cuerpo va vacío a propósito, y no 429. Lo que
+        // se comprueba es que la petición LLEGÓ al controlador.
+        ->and(cotizarPorLaApi($token))->toBe(422);
+});
+
+test('and the general bucket does not stop the queries either', function () {
+    // El otro lado del aislamiento: gastar los 120 cotizando no deja al tercero sin poder
+    // mirar el estado de lo que ya cargó.
+    $token = unaIntegracionConToken('tope-alta-consultas@example.test');
+
+    for ($i = 0; $i < PEDIDOS_POR_MINUTO; $i++) {
+        cotizarPorLaApi($token);
+    }
+
+    expect(cotizarPorLaApi($token))->toBe(429)
+        ->and(consultarUnPedido($token))->toBe(404);
 });
 
 test('a phone flooding locations keeps the quota it needs to work', function () {

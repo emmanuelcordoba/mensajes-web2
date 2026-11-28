@@ -46,4 +46,32 @@ Route::prefix('clientesapi')->middleware(['auth:sanctum', 'rol:cliente_api'])->g
     Route::post('pedidos', [PedidoController::class, 'store'])
         ->middleware('permisos:'.CredencialDeIntegracion::CREAR)
         ->name('api.cliente-api.v1.pedidos.store');
+
+    /*
+    | La lectura: el tercero pregunta por su pedido.
+    |
+    | ⚠️ **Hay dos maneras de nombrarlo y van en rutas separadas a propósito.** Por nuestro id
+    | y por la referencia que él le puso. Que la referencia tenga su propio segmento
+    | —`pedidos/referencia/{referencia}`— en lugar de compartir `pedidos/{pedido}` es porque
+    | **una referencia puede ser un número**: un tercero que numera sus pedidos de a uno manda
+    | `1`, y entonces `pedidos/1` sería ambiguo entre su primer pedido y el pedido 1 de la
+    | base, que es de otro. Con dos rutas no hay nada que adivinar. Ver API 3/7.
+    |
+    | ⚠️ **La ruta literal va ANTES de `pedidos/{pedido}`**, que si no se come la palabra
+    | «referencia». El `whereNumber` lo cubriría igual, y están los dos: el orden es lo que
+    | sostiene esto el día que el id deje de ser numérico. Es lo mismo que hace
+    | `direcciones/recientes` en las rutas de la app.
+    |
+    | ⚠️ **Y las dos tienen su propio balde de tope**, que no descuenta del de los 120 del
+    | alta: un tercero consulta mucho más de lo que carga, y ninguna cantidad de consultas
+    | puede dejarlo sin poder dar de alta. Ver `AppServiceProvider::CONSULTAS_DE_LA_API`.
+    */
+    Route::get('pedidos/referencia/{referencia}', [PedidoController::class, 'porReferencia'])
+        ->middleware('permisos:'.CredencialDeIntegracion::LEER)
+        ->name('api.cliente-api.v1.pedidos.por-referencia');
+
+    Route::get('pedidos/{pedido}', [PedidoController::class, 'show'])
+        ->whereNumber('pedido')
+        ->middleware('permisos:'.CredencialDeIntegracion::LEER)
+        ->name('api.cliente-api.v1.pedidos.show');
 });

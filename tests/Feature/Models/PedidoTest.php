@@ -1,8 +1,11 @@
 <?php
 
 use App\Models\Cliente;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
+use App\Support\Ubicacion;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /*
 | El pedido. Lo que se prueba acá es sobre todo lo que el esquema nuevo impide:
@@ -115,4 +118,208 @@ test('a soft deleted order stays out of the way but keeps its number', function 
 
     expect(Pedido::query()->count())->toBe(0)
         ->and(Pedido::withTrashed()->first()->numero)->toBe($numero);
+});
+
+// ------------------------------------------------------------------ el recorrido
+
+/*
+| De dónde salió y a dónde fue cada pedido, desarmado y en orden. Lo que se fija acá es la
+| pregunta que hay que hacerle a un pedido antes de ofrecer «repetirlo» o de mostrarlo entre
+| las direcciones recientes: si tiene un punto, o si de él no quedó más que el texto.
+|
+| Y además la convención que hace que esto se pueda estirar a más de dos puntos sin reescribir
+| nada: el origen es la parada 1 y el destino es la última.
+*/
+
+test('an order with no stops has no location to offer', function () {
+    // Es el caso normal de esta tabla: los 959.973 pedidos que ya existen, los que carga el
+    // panel y los que manda la app publicada.
+    $pedido = Pedido::factory()->create();
+
+    expect($pedido->paradas)->toBeEmpty()
+        ->and($pedido->origen())->toBeNull()
+        ->and($pedido->destino())->toBeNull();
+});
+
+test('a stop with a point names itself to Directions by place id', function () {
+    $pedido = Pedido::factory()->create();
+
+    $punto = new Ubicacion;
+    $punto->placeId = 'ChIJ-el-del-origen';
+    $punto->lat = -26.8255341;
+    $punto->lng = -65.2237405;
+
+    $pedido->ponerLaParada(
+        ParadaPedido::ORDEN_DEL_ORIGEN,
+        'San Luis 312',
+        null,
+        'San Miguel de Tucumán',
+        $punto,
+    );
+
+    $origen = $pedido->origen()->comoUbicacion();
+
+    // Se prefiere el place_id sobre las coordenadas, igual que en las direcciones guardadas: un
+    // place_id de un comercio conoce su acceso y un par de coordenadas se engancha a la calle
+    // más cercana.
+    expect($origen->comoParametro())->toBe('place_id:ChIJ-el-del-origen')
+        ->and($origen->lat)->toBe(-26.8255341)
+        ->and($origen->localidad)->toBe('San Miguel de Tucumán')
+        // ⚠️ El texto se arma de los campos de la parada, no se copia de `pedidos.direccion`:
+        // para un pedido de la app da lo mismo, porque esa columna salió de estos tres valores
+        // y del mismo `Direccion::armar()`.
+        ->and($origen->direccionFormateada)->toBe('San Luis 312, San Miguel de Tucumán');
+});
+
+test('coordinates without a place id are still a point', function () {
+    // Es lo que guarda la API de integración cuando el consumidor manda coordenadas:
+    // `geocodificarCoordenadas()` descarta el place_id a propósito, porque pidió ESE punto.
+    $pedido = Pedido::factory()->create();
+
+    $parada = ParadaPedido::factory()->deLaApiDeIntegracion()->create([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_DESTINO,
+        'lat' => -26.81,
+        'lon' => -65.32,
+        'place_id' => null,
+    ]);
+
+    expect($parada->comoUbicacion())->not->toBeNull()
+        ->and($parada->comoUbicacion()->comoParametro())->toBe('-26.81,-65.32')
+        // Y sin calle no hay texto que armar: el completo está en `pedidos.destino`.
+        ->and($parada->comoTexto())->toBeNull();
+});
+
+test('a place id with no coordinates is not a stop worth writing', function () {
+    $pedido = Pedido::factory()->create();
+
+    $punto = new Ubicacion;
+    $punto->placeId = 'ChIJ-la-mitad-inutil';
+
+    // La mitad inútil no entra: no se puede ubicar en un mapa y quedaría como si sirviera. Y
+    // como acá tampoco hay dirección desarmada, la parada no diría nada y no se escribe.
+    expect($pedido->ponerLaParada(ParadaPedido::ORDEN_DEL_ORIGEN, null, null, null, $punto))->toBeNull()
+        ->and($pedido->paradas)->toBeEmpty();
+});
+
+test('the table refuses half a point even if nobody goes through the model', function () {
+    $pedido = Pedido::factory()->create();
+
+    $insertar = function (array $fila) use ($pedido): Closure {
+        return fn () => DB::transaction(fn () => ParadaPedido::factory()->create([
+            'pedido_id' => $pedido->id,
+            ...$fila,
+        ]));
+    };
+
+    // Un place_id sin coordenadas.
+    expect($insertar(['place_id' => 'ChIJ-sin-coordenadas', 'lat' => null, 'lon' => null]))
+        ->toThrow(QueryException::class, 'paradas_pedidos_place_id_con_punto_check');
+
+    // Media coordenada.
+    expect($insertar(['lat' => -26.83, 'lon' => null, 'place_id' => null]))
+        ->toThrow(QueryException::class, 'paradas_pedidos_coordenadas_check');
+
+    // Y una fila que no dice nada: ni dirección desarmada ni punto. Es indistinguible de no
+    // tener parada.
+    expect($insertar(['calle_altura' => null, 'localidad' => null, 'lat' => null, 'lon' => null, 'place_id' => null]))
+        ->toThrow(QueryException::class, 'paradas_pedidos_no_vacia_check');
+});
+
+test('the stop keeps the address taken apart even with no point at all', function () {
+    // Es exactamente lo que manda la app publicada: calle y localidad sí, punto no.
+    $pedido = Pedido::factory()->create();
+
+    $pedido->ponerLaParada(ParadaPedido::ORDEN_DEL_ORIGEN, 'San Luis 312', '3B', 'Yerba Buena', null);
+
+    $origen = $pedido->origen();
+
+    expect($origen->tienePunto())->toBeFalse()
+        ->and($origen->comoUbicacion())->toBeNull()
+        // Pero la dirección desarmada quedó, y hasta ahora se perdía dentro del texto.
+        ->and($origen->calle_altura)->toBe('San Luis 312')
+        ->and($origen->depto)->toBe('3B')
+        ->and($origen->comoTexto())->toBe('San Luis 312 3B, Yerba Buena');
+});
+
+test('the coordinates come back as floats and not as strings', function () {
+    $parada = ParadaPedido::factory()->conElPunto()->create([
+        'lat' => -26.8255341,
+        'lon' => -65.2237405,
+    ]);
+
+    // `double precision` en la base: si alguna vez se convierte en decimal, esto vuelve string
+    // y cualquier cuenta sobre la coordenada cambia de resultado sin avisar.
+    expect($parada->fresh()->lat)->toBeFloat()
+        ->and($parada->fresh()->lat)->toBe(-26.8255341)
+        ->and($parada->fresh()->lon)->toBeFloat();
+});
+
+test('a coordinate outside the planet is refused by the table', function () {
+    foreach ([['lat' => 91], ['lon' => -181]] as $cambio) {
+        expect(fn () => DB::transaction(
+            fn () => ParadaPedido::factory()->conElPunto()->create($cambio)
+        ))->toThrow(QueryException::class);
+    }
+});
+
+test('the route comes out in order, and the destination is the last stop', function () {
+    // Cuatro puntos: es lo que todavía no existe como función, pero el modelo ya lo sostiene y
+    // por eso el recorrido es una tabla y no dos pares de columnas.
+    $pedido = Pedido::factory()->conElRecorrido(4)->create();
+
+    expect($pedido->paradas->pluck('orden')->all())->toBe([1, 2, 3, 4])
+        ->and($pedido->origen()->orden)->toBe(1)
+        ->and($pedido->destino()->orden)->toBe(4);
+});
+
+test('a stop cannot be written twice in the same position', function () {
+    $pedido = Pedido::factory()->create();
+
+    expect(fn () => ParadaPedido::factory()->count(2)->create([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_ORIGEN,
+    ]))->toThrow(QueryException::class);
+});
+
+test('writing an end again moves its stop instead of adding another', function () {
+    $pedido = Pedido::factory()->create();
+
+    $pedido->ponerLaParada(ParadaPedido::ORDEN_DEL_ORIGEN, 'San Luis 312', null, 'Yerba Buena', null);
+    $pedido->ponerLaParada(ParadaPedido::ORDEN_DEL_ORIGEN, 'Muñecas 500', null, 'Tafí Viejo', null);
+
+    // Es `updateOrCreate` sobre `(pedido_id, orden)`, que es único: un reintento del alta no
+    // deja el recorrido con dos orígenes.
+    expect($pedido->paradas)->toHaveCount(1)
+        ->and($pedido->origen()->calle_altura)->toBe('Muñecas 500');
+});
+
+test('an order that only got its destination resolved does not claim an origin', function () {
+    // Pasa de verdad en la API de integración: Google resuelve un extremo y no el otro. La
+    // única parada del pedido es la 2, y leer «la más alta» como destino estaría bien, pero
+    // leer «la más alta» como ORIGEN diría que sale y llega al mismo lugar.
+    $pedido = Pedido::factory()->create();
+
+    ParadaPedido::factory()->deLaApiDeIntegracion()->create([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_DESTINO,
+    ]);
+
+    expect($pedido->origen())->toBeNull()
+        ->and($pedido->destino())->not->toBeNull()
+        ->and($pedido->destino()->orden)->toBe(ParadaPedido::ORDEN_DEL_DESTINO);
+});
+
+test('an order that only got its origin resolved has no destination either', function () {
+    $pedido = Pedido::factory()->create();
+
+    ParadaPedido::factory()->deLaApiDeIntegracion()->create([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_ORIGEN,
+    ]);
+
+    // Y acá está el otro lado: la parada más alta ES el origen, así que `destino()` tiene que
+    // decir que no hay, no devolver el origen.
+    expect($pedido->origen())->not->toBeNull()
+        ->and($pedido->destino())->toBeNull();
 });

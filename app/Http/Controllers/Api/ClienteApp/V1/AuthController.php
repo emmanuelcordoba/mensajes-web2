@@ -46,14 +46,22 @@ class AuthController extends ControladorDeLaApp
      * ANTES de devolverlo: la contraseña ya fue correcta, y castigar a quien se quedó sin
      * verificar el mail y reintenta no protege nada.
      *
-     * ⚠️ **El 424 ya no lleva el usuario, y no es una pérdida.** El sistema viejo contesta
-     * `{error: {error: '…', user: {…}}}` y la app hace `setUser(error.user)`, pero `error` ahí
-     * es el `HttpErrorResponse` de Angular, que no tiene propiedad `user` —el cuerpo vive en
-     * `error.error`—. O sea que ese modelo entero no puede llegar a la app con NINGUNA forma
-     * que le demos al cuerpo, y la pantalla de verificación después hace `this.user._id` sobre
-     * un `undefined`: **el camino login → «correo no verificado» → verificar está roto en la
-     * app publicada**, y se arregla del lado de la app. Mientras tanto, mandar la cuenta
-     * entera —con `rol_id`, `bloqueado`, `deleted_at`— era regalar datos a cambio de nada.
+     * ⚠️ **El 424 lleva el id de la cuenta, y nada más.** El sistema viejo contesta
+     * `{error: {error: '…', user: {…}}}` con el modelo entero, y la app hace
+     * `setUser(error.user)`, pero `error` ahí es el `HttpErrorResponse` de Angular, que no
+     * tiene propiedad `user` —el cuerpo vive en `error.error`—: ese dato nunca llegaba, y la
+     * pantalla de verificación hacía `this.user._id` sobre un `undefined`. **El camino
+     * login → «correo no verificado» → verificar estaba roto en la app publicada.**
+     *
+     * Se arregla de los dos lados a la vez, y por eso acá va el id: la app nueva lo lee de
+     * `error.error.user._id`, y sin él no hay forma de llegar a `verificar/{user}`, que se
+     * identifica por el id de la cuenta y no tiene variante por email. Sale el id solo
+     * —no `rol_id`, ni `bloqueado`, ni `deleted_at`—, que es lo único que esa pantalla
+     * necesita. Verificado contra `login.page.ts` el 2026-11-24.
+     *
+     * ⚠️ El id ya es público por otra puerta: `verificar/{user}` y su `reenviar` lo llevan en
+     * la URL. Lo que esto agrega es decírselo a quien **ya probó la contraseña correcta** de
+     * esa cuenta, así que no abre nada que no estuviera abierto.
      */
     public function login(LoginDeClienteRequest $request, VerificacionDeEmailDeCliente $verificacion): JsonResponse
     {
@@ -96,7 +104,14 @@ class AuthController extends ControladorDeLaApp
             // no funciona.
             $verificacion->mandarCodigo($cuenta, $cuenta->cliente->nombre_mostrado);
 
-            return self::error('El email no está verificado.', 424);
+            // `self::error()` arma `{error, code}`; el id va al lado, en `user`, que es
+            // donde la app lo busca. La clave `_id` es el fósil de MongoDB que el resto de
+            // esta API conserva —ver `ClienteConSuCuenta`—.
+            return response()->json([
+                'error' => 'El email no está verificado.',
+                'code' => 424,
+                'user' => ['_id' => (string) $cuenta->id],
+            ], 424);
         }
 
         // ⚠️ El token se emite y se devuelve, pero NO se guarda en la fila: en el sistema

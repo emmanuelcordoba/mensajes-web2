@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\MapaNoDisponible;
+use App\Support\Cobertura;
 use App\Support\Ubicacion;
 
 /**
@@ -35,6 +36,38 @@ class CotizacionDeViaje
      * @throws MapaNoDisponible
      */
     public function para(array $datos): array
+    {
+        /*
+        | ⚠️ **Si Google se cae en medio, la excepción se va con lo que YA se resolvió.**
+        | `GoogleMaps` no puede ponerlo porque no sabe nada del viaje; acá se sabe, y de eso
+        | depende que un pedido que nace en una caída de Directions conserve sus dos paradas
+        | en lugar de guardarse pelado habiendo pagado tres llamadas. Ver `MapaNoDisponible`
+        | y el `catch` de `PedidoController::store()`.
+        |
+        | El `try` abraza todo el método a propósito: lo que haya alcanzado a resolverse en
+        | cada punto de caída es distinto —nada, el origen, o los dos— y así no hay que
+        | acordarse de enriquecer en tres lugares.
+        */
+        $origen = null;
+        $destino = null;
+
+        try {
+            return $this->cotizar($datos, $origen, $destino);
+        } catch (MapaNoDisponible $caida) {
+            throw $caida->conLosExtremos($origen, $destino);
+        }
+    }
+
+    /**
+     * La cotización de verdad. Los dos extremos salen por referencia para que, si Google se
+     * cae, `para()` sepa cuánto se había resuelto.
+     *
+     * @param  array<string, mixed>  $datos
+     * @return array{error: string|null, costo: string|null, distancia: int|null, origen: Ubicacion|null, destino: Ubicacion|null}
+     *
+     * @throws MapaNoDisponible
+     */
+    protected function cotizar(array $datos, ?Ubicacion &$origen, ?Ubicacion &$destino): array
     {
         $origen = $this->resolver($datos, 'origen');
 
@@ -153,7 +186,7 @@ class CotizacionDeViaje
         return implode(', ', [
             (string) ($datos['direccion_'.$punto] ?? ''),
             (string) ($datos['localidad_'.$punto] ?? ''),
-            (string) config('cobertura.provincia'),
+            Cobertura::provincia(),
         ]);
     }
 

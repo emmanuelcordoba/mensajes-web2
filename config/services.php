@@ -67,7 +67,7 @@ return [
 
         /*
         | La clave que usa el SERVIDOR para geocodificar y medir distancias en la API de
-        | integración (`usersapi`). No viaja a ningún navegador.
+        | integración (`clientesapi`). No viaja a ningún navegador.
         |
         | **Cae a la de arriba si no está configurada**, porque el sistema viejo usa una sola
         | clave para las dos cosas y así sigue funcionando sin agregar nada al entorno.

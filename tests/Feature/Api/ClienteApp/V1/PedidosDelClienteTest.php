@@ -4,12 +4,15 @@ use App\Models\Cadete;
 use App\Models\Cliente;
 use App\Models\Configuracion;
 use App\Models\LogEstadoPedido;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
 use App\Models\UserFoto;
+use App\Services\Cotizador;
 use App\Services\FotosDePerfil;
 use App\Services\PedidoDelClienteApp;
+use App\Support\Monto;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 
@@ -103,15 +106,15 @@ function elFormularioDeAlta(array $cambios = []): array
 
 // -------------------------------------------------------------------- el listado
 
-test('the list brings his own orders, the last moved first', function () {
+test('the list brings his own orders, the newest first', function () {
     $cliente = unClienteConPedidos();
     $otro = unClienteConPedidos(['telefono' => '3810000000'], 'otro@example.test');
 
     $viejo = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
-    $viejo->forceFill(['updated_at' => Carbon::now()->subDays(3)])->save();
+    $viejo->forceFill(['created_at' => Carbon::now()->subDays(3)])->save();
 
     $nuevo = unPedidoDelCliente($cliente, Pedido::ESTADO_COTIZADO);
-    $nuevo->forceFill(['updated_at' => Carbon::now()])->save();
+    $nuevo->forceFill(['created_at' => Carbon::now()])->save();
 
     unPedidoDelCliente($otro, Pedido::ESTADO_COTIZADO);
 
@@ -123,6 +126,32 @@ test('the list brings his own orders, the last moved first', function () {
         ->and($respuesta->json('pedidos'))->toHaveCount(2)
         ->and($respuesta->json('pedidos.0._id'))->toBe((string) $nuevo->id)
         ->and($respuesta->json('pedidos.1._id'))->toBe((string) $viejo->id);
+});
+
+test('the order is by when it was ordered, not by when it was last touched', function () {
+    $cliente = unClienteConPedidos();
+
+    // ⚠️ Antes se ordenaba por `updated_at`, así que este pedido de hace tres días —que la
+    // central movió recién— saltaba arriba del de ayer. El cliente espera «mis últimos
+    // pedidos», no «lo último que alguien tocó».
+    $viejoYMovido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+    $viejoYMovido->forceFill([
+        'created_at' => Carbon::now()->subDays(3),
+        'updated_at' => Carbon::now(),
+    ])->save();
+
+    $nuevoYQuieto = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+    $nuevoYQuieto->forceFill([
+        'created_at' => Carbon::now()->subDay(),
+        'updated_at' => Carbon::now()->subDay(),
+    ])->save();
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos.0._id'))->toBe((string) $nuevoYQuieto->id)
+        ->and($respuesta->json('pedidos.1._id'))->toBe((string) $viejoYMovido->id);
 });
 
 test('the list carries the fields the screen prints and not the one who loaded it', function () {
@@ -153,6 +182,157 @@ test('the state travels as the word the screens compare against', function () {
         ->getJson('/api/clientesapp/getpedidos')
         ->assertOk()
         ->assertJsonPath('pedidos.0.estado', 'En curso');
+});
+
+// ------------------------------------------------------------------ la paginación
+
+/*
+| El listado devolvía TODOS los pedidos del cliente, siempre. Medido el 2026-11-26: el peor
+| cliente tiene 19.387 —seis años— y su respuesta pesaba 5.121 KB, que viajaban en cada
+| apertura de la pestaña y en cada pull-to-refresh. De esos 19.387, los accionables eran 2.
+|
+| ⚠️ Lo que estos tests cuidan sobre todo es que **sin parámetros siga contestando lo de
+| antes**: la app que está en los teléfonos no manda ninguno.
+*/
+
+/** Varios pedidos del cliente, el primero de la lista el más viejo. */
+function unosPedidos(Cliente $cliente, int $cuantos): array
+{
+    $pedidos = [];
+
+    foreach (range(1, $cuantos) as $i) {
+        $pedido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+        $pedido->forceFill(['created_at' => Carbon::now()->subMinutes($cuantos - $i)])->save();
+        $pedidos[] = $pedido;
+    }
+
+    return $pedidos;
+}
+
+test('without parameters it answers the whole history, like the published app expects', function () {
+    $cliente = unClienteConPedidos();
+    unosPedidos($cliente, 7);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos'))->toHaveCount(7)
+        // Y sin `hay_mas`, porque no hay páginas: pedirle otra no traería nada.
+        ->and($respuesta->json('hay_mas'))->toBeFalse();
+});
+
+test('with a limit it answers one page, the newest first', function () {
+    $cliente = unClienteConPedidos();
+    $pedidos = unosPedidos($cliente, 7);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=3')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos'))->toHaveCount(3)
+        ->and($respuesta->json('pedidos.0._id'))->toBe((string) $pedidos[6]->id)
+        ->and($respuesta->json('pedidos.2._id'))->toBe((string) $pedidos[4]->id)
+        ->and($respuesta->json('hay_mas'))->toBeTrue()
+        // El cursor de la próxima: el último que se llevó.
+        ->and($respuesta->json('proximo'))->toBe($pedidos[4]->id);
+});
+
+test('the cursor walks the whole history without repeating or skipping one', function () {
+    $cliente = unClienteConPedidos();
+    $pedidos = unosPedidos($cliente, 10);
+
+    $vistos = [];
+    $cursor = null;
+
+    // Se recorre entero de a tres, como lo haría el «Ver más» de la app.
+    for ($pagina = 0; $pagina < 10; $pagina++) {
+        $url = '/api/clientesapp/getpedidos?limite=3'.($cursor !== null ? '&antes_de='.$cursor : '');
+
+        $respuesta = $this->actingAs($cliente->user, 'sanctum')->getJson($url)->assertOk();
+
+        $ids = array_column($respuesta->json('pedidos'), '_id');
+
+        if ($ids === []) {
+            break;
+        }
+
+        $vistos = [...$vistos, ...$ids];
+        $cursor = $respuesta->json('proximo');
+    }
+
+    // ⚠️ Ni repetidos ni faltantes: es lo que un `OFFSET` no garantiza cuando entran pedidos
+    // nuevos mientras alguien avanza, y por eso esto es un cursor.
+    expect($vistos)->toHaveCount(10)
+        ->and(array_unique($vistos))->toHaveCount(10)
+        ->and($vistos)->toBe(array_map(
+            fn (Pedido $p): string => (string) $p->id,
+            array_reverse($pedidos),
+        ));
+});
+
+test('a new order while paging does not shift the pages', function () {
+    $cliente = unClienteConPedidos();
+    $pedidos = unosPedidos($cliente, 5);
+
+    $primera = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=2')
+        ->assertOk();
+
+    // Entra uno nuevo entre una página y la otra, que es lo normal en esta pantalla.
+    $recien = unPedidoDelCliente($cliente, Pedido::ESTADO_COTIZADO);
+    $recien->forceFill(['created_at' => Carbon::now()->addMinute()])->save();
+
+    $segunda = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=2&antes_de='.$primera->json('proximo'))
+        ->assertOk();
+
+    // Con OFFSET, el pedido nuevo correría todo un lugar y la segunda página repetiría el
+    // último de la primera. Con el cursor, sigue donde quedó.
+    expect(array_column($segunda->json('pedidos'), '_id'))->toBe([
+        (string) $pedidos[2]->id,
+        (string) $pedidos[1]->id,
+    ]);
+});
+
+test('a cursor that is not his does not move anything', function () {
+    $cliente = unClienteConPedidos();
+    $otro = unClienteConPedidos(['telefono' => '3810000000'], 'ajeno@example.test');
+
+    unosPedidos($cliente, 3);
+    $ajeno = unPedidoDelCliente($otro, Pedido::ESTADO_FINALIZADO);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=5&antes_de='.$ajeno->id)
+        ->assertOk();
+
+    // ⚠️ No da error a propósito: contestar 404 o 422 por un id ajeno diría si ese pedido
+    // existe, y los ids son correlativos. Se ignora y la página sale desde el principio.
+    expect($respuesta->json('pedidos'))->toHaveCount(3);
+});
+
+test('the limit has a ceiling, so it cannot be used to ask for everything again', function () {
+    $cliente = unClienteConPedidos();
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos?limite=999999')
+        ->assertStatus(422);
+
+    expect($respuesta->json('error'))->toHaveKey('limite');
+});
+
+test('the safety cap keeps the worst case from answering everything', function () {
+    $cliente = unClienteConPedidos();
+    unosPedidos($cliente, PedidoDelClienteApp::TOPE_DEL_LISTADO + 5);
+
+    // ⚠️ Es un cambio de comportamiento para los 22 clientes que pasan de mil pedidos, tomado
+    // a conciencia: lo que pierden es historial que esa pantalla no permite recorrer igual, y
+    // a cambio nadie manda 5 MB desde un teléfono que no podemos actualizar.
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk();
+
+    expect($respuesta->json('pedidos'))->toHaveCount(PedidoDelClienteApp::TOPE_DEL_LISTADO);
 });
 
 // ---------------------------------------------------------------------- el detalle
@@ -461,6 +641,369 @@ test('the errors name the fields the way the person sees them', function () {
         ->assertStatus(422);
 
     expect($respuesta->json('error.direccion_destino_calle_altura.0'))->toContain('calle y altura (B)');
+});
+
+// ------------------------------------------------- hasta cuánta plata (v2, API 2/7)
+
+/*
+| Los tres montos del alta: el `costo`, la plata que lleva el cadete y el valor declarado.
+|
+| ⚠️ **Los tres se validaban `numeric|min:…` sin `max`**, y las tres columnas son
+| `numeric(12,2)`: un monto de catorce dígitos pasaba la validación, llegaba al insert y
+| PostgreSQL lo rechazaba con «numeric field overflow». Un 500 que era una validación que
+| faltaba.
+|
+| ⚠️ **Y acá pega más fuerte que en la API de integración, porque el `costo` lo manda el
+| teléfono y el servidor se lo cree** (COT-1): es el precio, entrando por la misma puerta sin
+| techo. Ver `App\Support\Monto`.
+*/
+
+test('ninguno de los tres montos puede pasar de lo que entra en la columna', function (string $campo) {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+    $pasado = bcadd(Monto::maximo(), '0.01', 2);
+
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([$campo => $pasado]))
+        ->assertStatus(422);
+
+    expect($respuesta->json('error.'.$campo.'.0'))
+        // El mensaje dice la cifra, porque un «demasiado grande» sin número no se puede
+        // corregir: `lang/es/validation.php` no traduce `max` y sin esto venía en inglés.
+        ->toContain(Monto::comoTexto(Monto::maximo()))
+        ->and(Pedido::query()->count())->toBe(0);
+})->with(['costo', 'envia_dinero_monto', 'valor_declarado']);
+
+test('y el del borde justo se guarda, con el precio que la columna aguanta', function () {
+    // ⚠️ La otra mitad: un tope de más deja volver el 500 y un tope de menos rechaza plata
+    // que la columna aceptaba. El valor del borde tiene que entrar.
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'costo' => Monto::maximo(),
+            'envia_dinero_monto' => Cotizador::garantiaMaxima(),
+            'valor_declarado' => Monto::maximo(),
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->valor)->toBe(Monto::maximo())
+        ->and($pedido->garantia)->toBe(Cotizador::garantiaMaxima())
+        ->and($pedido->valor_declarado)->toBe(Monto::maximo());
+});
+
+test('la cotización tampoco acepta una garantía sin techo', function () {
+    // Sin esto contestaba 200 con un precio que después el alta no podía guardar. Cotizar lo
+    // que no se puede dar de alta no es una cotización.
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+    $pasado = bcadd(Cotizador::garantiaMaxima(), '0.01', 2);
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/v2/clientesapp/pedidos/cotizar?distancia=3000&retorno_origen=0&envia_dinero_monto='.$pasado)
+        ->assertStatus(422);
+});
+
+// --------------------------------------------------- el punto de cada extremo (v2)
+
+/*
+| Lo que hasta ahora se tiraba: la app manda los campos separados y además tiene el
+| `place_id` y las coordenadas del autocompletado, y el servidor pegaba todo en un texto y
+| perdía el resto. Sin esto no hay «recientes» ni «repetir pedido»: lo único que se podría
+| ofrecer como dirección reciente es una tira de texto que para cotizar hay que volver a
+| geocodificar, o sea una llamada a Google por cada sugerencia que el cliente toca.
+*/
+
+/** El punto de un extremo, como lo tiene la app después de elegir del autocompletado. */
+function elPuntoDelExtremo(string $extremo, array $cambios = []): array
+{
+    return array_merge([
+        'direccion_'.$extremo.'_place_id' => 'ChIJ-el-de-'.$extremo,
+        'direccion_'.$extremo.'_lat' => -26.8255341,
+        'direccion_'.$extremo.'_lon' => -65.2237405,
+    ], $cambios);
+}
+
+test('the order keeps each end as a stop, and the one line text as well', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_origen_depto' => '3B',
+            ...elPuntoDelExtremo('origen'),
+            ...elPuntoDelExtremo('destino', [
+                'direccion_destino_lat' => -26.81,
+                'direccion_destino_lon' => -65.32,
+            ]),
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+    $origen = $pedido->origen();
+    $destino = $pedido->destino();
+
+    expect($pedido->paradas->pluck('orden')->all())->toBe([1, 2])
+        ->and($origen->calle_altura)->toBe('San Luis 312')
+        ->and($origen->depto)->toBe('3B')
+        ->and($origen->localidad)->toBe('San Miguel de Tucumán')
+        ->and($origen->lat)->toBe(-26.8255341)
+        ->and($origen->lon)->toBe(-65.2237405)
+        ->and($origen->place_id)->toBe('ChIJ-el-de-origen')
+        ->and($destino->calle_altura)->toBe('Muñecas 500')
+        ->and($destino->depto)->toBeNull()
+        ->and($destino->lat)->toBe(-26.81)
+        ->and($destino->place_id)->toBe('ChIJ-el-de-destino');
+
+    // ⚠️ Y el texto de una línea sigue igual: lo leen el panel, el cadete, la impresión y los
+    // listados. Las paradas son el mismo dato desarmado, no su reemplazo.
+    expect($pedido->direccion)->toBe('San Luis 312 3B, San Miguel de Tucumán')
+        ->and($pedido->destino)->toBe('Muñecas 500, San Miguel de Tucumán');
+});
+
+test('an order from the published app, with no point, still goes through', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    // La app que está en los teléfonos calcula el punto, lo usa para cotizar y lo tira: no lo
+    // manda. «Sin punto» tiene que seguir siendo un alta válida, y lo va a ser siempre porque
+    // los pedidos del panel tampoco lo tienen.
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta())
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    // ⚠️ Las paradas SÍ se escriben igual, sin punto: la calle y la localidad la app las manda
+    // desde siempre y hasta ahora también se perdían dentro del texto. Una parada sin
+    // coordenadas es un estado normal y permanente de la tabla.
+    expect($pedido->origen()->tienePunto())->toBeFalse()
+        ->and($pedido->origen()->place_id)->toBeNull()
+        ->and($pedido->destino()->place_id)->toBeNull()
+        ->and($pedido->origen()->localidad)->toBe('San Miguel de Tucumán')
+        ->and($pedido->origen()->calle_altura)->toBe('San Luis 312');
+});
+
+test('a place id without coordinates is refused, but coordinates alone are kept', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    // La mitad inútil: un `place_id` sin coordenadas no se puede ni ubicar en un mapa.
+    $respuesta = $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_origen_place_id' => 'ChIJ-sin-coordenadas',
+        ]))
+        ->assertStatus(422);
+
+    expect($respuesta->json('error'))->toHaveKeys([
+        'direccion_origen_lat',
+        'direccion_origen_lon',
+    ]);
+
+    expect(Pedido::query()->count())->toBe(0);
+
+    // ⚠️ Al revés sí vale, y es importante que valga: un par de coordenadas solo ya es un punto
+    // al que se puede ir y por el que se puede rutear. Es lo que manda la API de integración
+    // cuando el consumidor da coordenadas en vez de texto.
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_origen_lat' => -26.83,
+            'direccion_origen_lon' => -65.2,
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->origen()->lat)->toBe(-26.83)
+        ->and($pedido->origen()->lon)->toBe(-65.2)
+        ->and($pedido->origen()->place_id)->toBeNull();
+});
+
+test('half a coordinate is not a point', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'direccion_destino_lat' => -26.83,
+        ]))
+        ->assertStatus(422)
+        ->assertJsonPath('code', 422);
+
+    expect(Pedido::query()->count())->toBe(0);
+});
+
+test('a coordinate outside the planet does not reach the table', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    foreach ([
+        ['direccion_origen_lat' => 91, 'direccion_origen_lon' => -65.2],
+        ['direccion_origen_lat' => -26.8, 'direccion_origen_lon' => 181],
+    ] as $cambio) {
+        $this->actingAs($cliente->user, 'sanctum')
+            ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta($cambio))
+            ->assertStatus(422);
+    }
+
+    expect(Pedido::query()->count())->toBe(0);
+});
+
+// ------------------------------------------------------- repetir un pedido (4/8)
+
+/*
+| «Pedir otro igual»: el detalle trae el prellenado del alta, y el alta vuelve a cotizar.
+|
+| ⚠️ **No viaja el precio**, y es la decisión que más importa: el de un pedido de la semana
+| pasada no vale hoy. Mostrarlo como si valiera sería peor que no ofrecer la función.
+*/
+
+/** Le pone al pedido las dos paradas con punto, como las deja el alta de la app nueva. */
+function conLasDosParadas(Pedido $pedido, array $origen = [], array $destino = []): Pedido
+{
+    ParadaPedido::factory()->create(array_merge([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_ORIGEN,
+        'calle_altura' => 'San Luis 312',
+        'depto' => '3B',
+        'localidad' => 'San Miguel de Tucumán',
+        'lat' => -26.8255341,
+        'lon' => -65.2237405,
+        'place_id' => 'ChIJ-el-origen',
+    ], $origen));
+
+    ParadaPedido::factory()->create(array_merge([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_DESTINO,
+        'calle_altura' => 'Muñecas 500',
+        'depto' => null,
+        'localidad' => 'Yerba Buena',
+        'lat' => -26.81,
+        'lon' => -65.32,
+        'place_id' => 'ChIJ-el-destino',
+    ], $destino));
+
+    return $pedido;
+}
+
+test('the detail carries what it takes to order the same thing again', function () {
+    $cliente = unClienteConPedidos();
+
+    $pedido = conLasDosParadas(unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO, [
+        'tipo_paquete' => 'Caja',
+        'peso_paquete' => 'Hasta 5 kg',
+        'retorno_origen' => true,
+    ]));
+
+    $repetir = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->json('pedido.repetir');
+
+    expect($repetir['origen'])->toMatchArray([
+        'calle_altura' => 'San Luis 312',
+        'depto' => '3B',
+        'localidad' => 'San Miguel de Tucumán',
+        'direccion' => 'San Luis 312 3B, San Miguel de Tucumán',
+        'place_id' => 'ChIJ-el-origen',
+    ])
+        ->and($repetir['destino']['place_id'])->toBe('ChIJ-el-destino')
+        ->and($repetir['destino']['depto'])->toBeNull()
+        // El tipo, el peso y el retorno: lo que el cliente no tiene que volver a elegir.
+        ->and($repetir['tipo_paquete'])->toBe('Caja')
+        ->and($repetir['peso_paquete'])->toBe('Hasta 5 kg')
+        ->and($repetir['retorno_origen'])->toBeTrue();
+
+    // ⚠️ Y el precio NO está. El alta re-cotiza siempre: la tarifa cambia y la distancia se
+    // recalcula.
+    expect($repetir)->not->toHaveKey('costo')
+        ->and($repetir)->not->toHaveKey('valor');
+});
+
+test('an order from before 3/8 cannot be repeated, and says so', function () {
+    $cliente = unClienteConPedidos();
+
+    // Son los 971.357 que ya existen más todos los que siga mandando la app publicada. El
+    // campo viaja en null igual: la pantalla necesita saberlo al DIBUJAR el botón, no al
+    // tocarlo. Que no aparezca es mejor que que aparezca y falle.
+    $pedido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->assertJsonPath('pedido.repetir', null);
+});
+
+test('an order with coordinates but no place id cannot be repeated either', function () {
+    $cliente = unClienteConPedidos();
+
+    // ⚠️ Hace falta el `place_id` y no las coordenadas: es lo que deja que el alta vuelva a
+    // cotizar por el mismo camino que la primera vez. Un `place_id` de un comercio conoce su
+    // acceso, y un par de coordenadas se engancha al segmento de calle más cercano, así que
+    // repetir por coordenadas podría dar otra ruta y otro precio que el original.
+    $pedido = conLasDosParadas(
+        unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO),
+        destino: ['place_id' => null],
+    );
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->assertJsonPath('pedido.repetir', null);
+});
+
+test('an order with only one end registered cannot be repeated', function () {
+    $cliente = unClienteConPedidos();
+
+    $pedido = unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO);
+
+    ParadaPedido::factory()->conElPunto()->create([
+        'pedido_id' => $pedido->id,
+        'orden' => ParadaPedido::ORDEN_DEL_ORIGEN,
+    ]);
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->assertJsonPath('pedido.repetir', null);
+});
+
+test('the list does not carry the prefill, because it would multiply the response', function () {
+    $cliente = unClienteConPedidos();
+
+    conLasDosParadas(unPedidoDelCliente($cliente, Pedido::ESTADO_FINALIZADO));
+
+    // El listado de un cliente habitual son cientos de pedidos, y esa pantalla no dibuja el
+    // botón. El prellenado es del detalle.
+    $pedidos = $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/getpedidos')
+        ->assertOk()
+        ->json('pedidos');
+
+    expect($pedidos[0])->not->toHaveKey('repetir');
+});
+
+test('the prefill of another client is not reachable', function () {
+    $cliente = unClienteConPedidos();
+    $otro = unClienteConPedidos(['telefono' => '3810000000'], 'otro-repetir@example.test');
+
+    $suyo = conLasDosParadas(unPedidoDelCliente($otro, Pedido::ESTADO_FINALIZADO));
+
+    // La misma regla del resto del detalle: 404 y no 403, porque los ids son correlativos.
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$suyo->id)
+        ->assertNotFound();
 });
 
 // ------------------------------------------------------------------- la puerta

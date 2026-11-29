@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
- * El único ciclo del esquema: `users.cliente_restringido_id` apunta a
+ * El único ciclo del esquema: `users.cliente_asignado_id` apunta a
  * `clientes` y `clientes.user_id` apunta a `users`, así que no hay orden de
  * carga que satisfaga a las dos claves.
  *
@@ -20,7 +20,12 @@ class NudoCircular
     public function __construct(private Origen $origen) {}
 
     /**
-     * Devuelve cuántos usuarios quedaron con su cliente restringido.
+     * Devuelve cuántos usuarios quedaron con su cliente asignado.
+     *
+     * ⚠️ El campo del documento de MongoDB se sigue llamando
+     * `cliente_restringido_id`: el renombre fue de la columna de PostgreSQL, y el
+     * origen no se puede renombrar. Las dos puntas del UPDATE se leen distinto a
+     * propósito.
      */
     public function cerrar(): int
     {
@@ -45,12 +50,12 @@ class NudoCircular
                 // `restringido` sin comercio asignado no es una cuenta más
                 // limitada, es una cuenta cuyo límite no se sabe aplicar.
                 throw new RuntimeException(
-                    'No se pudo resolver el cliente restringido del usuario '
+                    'No se pudo resolver el cliente asignado del usuario '
                     .Origen::id($documento['_id'] ?? null).": el cliente «{$legacy}» no está en migracion_ids."
                 );
             }
 
-            DB::table('users')->where('id', $user)->update(['cliente_restringido_id' => $cliente]);
+            DB::table('users')->where('id', $user)->update(['cliente_asignado_id' => $cliente]);
             $cerrados++;
         }
 

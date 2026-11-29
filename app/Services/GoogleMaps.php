@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\MapaNoDisponible;
+use App\Support\Cobertura;
 use App\Support\Ubicacion;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -51,11 +52,9 @@ class GoogleMaps
      */
     public function geocodificar(string $direccion): ?Ubicacion
     {
-        $provincia = config('cobertura.provincia');
-
         $respuesta = $this->pedir(self::GEOCODING, [
             'address' => $direccion,
-            'components' => 'country:AR|administrative_area:'.(is_string($provincia) ? $provincia : ''),
+            'components' => 'country:AR|administrative_area:'.Cobertura::provincia(),
             'region' => 'ar',
             ...$this->idioma(),
         ]);
@@ -97,6 +96,39 @@ class GoogleMaps
         $ubicacion->placeId = null;
 
         return $ubicacion;
+    }
+
+    /**
+     * El lugar que Google identifica con este `place_id`.
+     *
+     * ⚠️ **Es la forma de no creerle al teléfono dónde queda una dirección.** La app ya tiene
+     * el `place_id`, las coordenadas y la localidad de su propio Autocomplete y podría
+     * mandarlos todos; el problema es que entonces la cobertura se valida contra lo que dice
+     * el cliente, y una petición armada a mano guarda una dirección con un `place_id` de
+     * Tucumán y coordenadas de otra provincia. Resolviéndolo acá, provincia, localidad y
+     * coordenadas salen de Google y no del aparato que las manda.
+     *
+     * Cuesta una llamada por dirección guardada, y es barato: guardar es un acto deliberado,
+     * como mucho diez veces por cliente, mientras que cotizar son tres llamadas cada vez que
+     * alguien mira un precio.
+     *
+     * @return Ubicacion|null Null si Google no reconoce el lugar.
+     *
+     * @throws MapaNoDisponible
+     */
+    public function geocodificarPlaceId(string $placeId): ?Ubicacion
+    {
+        $respuesta = $this->pedir(self::GEOCODING, [
+            'place_id' => $placeId,
+            'region' => 'ar',
+            ...$this->idioma(),
+        ]);
+
+        if ($respuesta === null) {
+            return null;
+        }
+
+        return Ubicacion::desdeGeocoding($respuesta['results'][0]);
     }
 
     /**

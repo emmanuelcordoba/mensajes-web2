@@ -61,6 +61,6 @@ function usuarioCon(string $rol, ?Cliente $comercio = null): User
 
     return User::factory()->create([
         'rol_id' => $fila->id,
-        'cliente_restringido_id' => $comercio?->id,
+        'cliente_asignado_id' => $comercio?->id,
     ]);
 }

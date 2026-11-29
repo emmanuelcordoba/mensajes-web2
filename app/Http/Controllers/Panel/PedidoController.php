@@ -628,6 +628,12 @@ class PedidoController extends Controller
                 'tipo_paquete' => $pedido->tipo_paquete,
                 'peso_paquete' => $pedido->peso_paquete,
 
+                // ⚠️ **Con esto llama el tercero por teléfono.** Un pedido que entró por la
+                // API tiene nuestro número y la referencia de ellos, y cuando algo no cuadra
+                // el que llama dice la suya. Null en todo pedido que no vino de la API, y
+                // entonces la pantalla no lo muestra.
+                'referencia_externa' => $pedido->referencia_externa,
+
                 'movil' => $pedido->cadete?->numero_movil,
                 'cargado_por' => $pedido->user?->name,
 

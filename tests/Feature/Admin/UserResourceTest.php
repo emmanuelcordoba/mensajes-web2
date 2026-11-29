@@ -117,21 +117,59 @@ test('the shop an account can see is only asked for when the role is a shop', fu
 
     Livewire::test(CreateUser::class)
         ->fillForm(['rol_id' => idDelRol(Rol::EMPLEADO)])
-        ->assertFormFieldHidden('cliente_restringido_id')
+        ->assertFormFieldHidden('cliente_asignado_id')
         ->fillForm(['rol_id' => idDelRol(Rol::RESTRINGIDO)])
-        ->assertFormFieldVisible('cliente_restringido_id')
+        ->assertFormFieldVisible('cliente_asignado_id')
         ->fillForm([
             'name' => 'El comercio',
             'email' => 'comercio@mensajes.test',
             'password' => 'una-contrasena-larga',
             'password_confirmation' => 'una-contrasena-larga',
-            'cliente_restringido_id' => $comercio->id,
+            'cliente_asignado_id' => $comercio->id,
         ])
         ->call('create')
         ->assertHasNoFormErrors();
 
-    expect(User::query()->where('name', 'El comercio')->sole()->cliente_restringido_id)
+    expect(User::query()->where('name', 'El comercio')->sole()->cliente_asignado_id)
         ->toBe($comercio->id);
+});
+
+test('and an integration is asked for its client too, with the other wording', function () {
+    /*
+    | ⚠️ El mismo campo, otra cosa: para un comercio es qué pedidos ve, para una integración
+    | es **a quién se le factura** lo que carga por la API (API 5/7). Una sola etiqueta tendría
+    | que mentir en uno de los dos, así que cambia con el rol.
+    */
+    $cliente = Cliente::factory()->create();
+
+    Livewire::test(CreateUser::class)
+        ->fillForm(['rol_id' => idDelRol(Rol::CLIENTE_API)])
+        ->assertFormFieldVisible('cliente_asignado_id')
+        ->fillForm([
+            'name' => 'La integración',
+            'email' => 'integracion@mensajes.test',
+            'password' => 'una-contrasena-larga',
+            'password_confirmation' => 'una-contrasena-larga',
+        ])
+        ->call('create')
+        // Sin cliente no se crea: sería una integración cargando pedidos que no tienen a
+        // quién imputarse.
+        ->assertHasFormErrors(['cliente_asignado_id']);
+
+    Livewire::test(CreateUser::class)
+        ->fillForm([
+            'rol_id' => idDelRol(Rol::CLIENTE_API),
+            'name' => 'La integración',
+            'email' => 'integracion@mensajes.test',
+            'password' => 'una-contrasena-larga',
+            'password_confirmation' => 'una-contrasena-larga',
+            'cliente_asignado_id' => $cliente->id,
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(User::query()->where('name', 'La integración')->sole()->cliente_asignado_id)
+        ->toBe($cliente->id);
 });
 
 test('the listing starts on the panel accounts, like the old screen did', function () {

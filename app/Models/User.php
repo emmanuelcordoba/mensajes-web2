@@ -41,7 +41,8 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string|null $bloqueado
  * @property string|null $bloqueado_mensaje
  * @property int|null $rol_id
- * @property int|null $cliente_restringido_id
+ * @property int|null $cliente_asignado_id
+ * @property list<string>|null $ips_api_permitidas
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
@@ -50,7 +51,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property-read MotivoBloqueo|null $motivoBloqueo
  * @property-read UserFoto|null $foto
  * @property-read Cliente|null $cliente
- * @property-read Cliente|null $clienteRestringido
+ * @property-read Cliente|null $clienteAsignado
  * @property-read Cadete|null $cadete
  * @property-read Collection<int, Pedido> $pedidos
  * @property-read Collection<int, Mensaje> $mensajes
@@ -66,7 +67,8 @@ use Laravel\Sanctum\HasApiTokens;
     'bloqueado',
     'bloqueado_mensaje',
     'rol_id',
-    'cliente_restringido_id',
+    'cliente_asignado_id',
+    'ips_api_permitidas',
 ])]
 // ⚠️ `codigo_de_verificacion` está oculto porque viajaba en todo JSON que incluyera
 // un usuario —el pedido que ve el cadete trae a quien lo cargó—, y con ese código se
@@ -99,6 +101,10 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
             'two_factor_confirmed_at' => 'datetime',
             'codigo_de_verificacion' => 'integer',
             'codigo_generado_at' => 'datetime',
+            // La lista de IP desde las que se acepta la credencial de integración. Null es
+            // «desde cualquier lado»; la columna tiene un CHECK que impide el `[]`. Ver
+            // `App\Support\IpsPermitidas`.
+            'ips_api_permitidas' => 'array',
         ];
     }
 
@@ -143,7 +149,7 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
     /**
      * El cliente de la app que cuelga de este usuario.
      *
-     * ⚠️ No confundir con `clienteRestringido()`: acá la clave foránea vive en
+     * ⚠️ No confundir con `clienteAsignado()`: acá la clave foránea vive en
      * `clientes` y el usuario es el dueño. Allá es al revés.
      *
      * @return HasOne<Cliente, $this>
@@ -154,18 +160,29 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
     }
 
     /**
-     * El comercio cuyos pedidos ve una cuenta de rol `restringido`.
+     * El cliente al que esta cuenta del panel está atada.
      *
-     * El usuario apunta a un cliente que ya existe, para poder mirar sus pedidos
-     * desde el panel sin ser su dueño. Antes este vínculo no era un dato sino un
-     * `switch` sobre el nombre del usuario, con el número de cliente escrito en el
-     * código. Ver PANEL-3.
+     * El usuario apunta a un cliente que ya existe, en lugar de ser su dueño. Antes este
+     * vínculo no era un dato sino un `switch` sobre el nombre del usuario, con el número de
+     * cliente escrito en el código. Ver PANEL-3.
+     *
+     * ⚠️ **Son dos roles y la consecuencia es distinta en cada uno**, y por eso la columna
+     * dejó de llamarse `cliente_restringido_id` el 2026-11-28:
+     *
+     * - `restringido`: es **qué pedidos ve**. Un comercio que entra al panel a mirar los
+     *   suyos y nada más. Lo aplican `User::alcanzaPedido()` y `Pedido::alcanzablesPor()`.
+     * - `cliente_api`: es **a quién se le factura**. El tercero no elige a quién imputar sus
+     *   pedidos; lo decide la credencial con la que entra. Ver API 5/7.
+     *
+     * ⚠️ **No confundir con `cliente()`**, que es el `hasOne` del cliente de la app que
+     * cuelga de esta cuenta: ahí la clave foránea vive en `clientes.user_id` y el usuario es
+     * el dueño. Acá es al revés. Son dos vínculos distintos a la misma tabla.
      *
      * @return BelongsTo<Cliente, $this>
      */
-    public function clienteRestringido(): BelongsTo
+    public function clienteAsignado(): BelongsTo
     {
-        return $this->belongsTo(Cliente::class, 'cliente_restringido_id');
+        return $this->belongsTo(Cliente::class, 'cliente_asignado_id');
     }
 
     /** @return HasOne<Cadete, $this> */
@@ -251,8 +268,8 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
             return true;
         }
 
-        return $this->cliente_restringido_id !== null
-            && $pedido->cliente_id === $this->cliente_restringido_id;
+        return $this->cliente_asignado_id !== null
+            && $pedido->cliente_id === $this->cliente_asignado_id;
     }
 
     /**

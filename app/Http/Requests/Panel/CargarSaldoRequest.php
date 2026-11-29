@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Panel;
 
 use App\Models\Cadete;
+use App\Support\Monto;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -35,7 +36,17 @@ class CargarSaldoRequest extends FormRequest
             // ⚠️ Sin el porcentaje configurado no hay mínimo que exigir. No se cae acá:
             // la política niega la carga por el mismo motivo, y con un mensaje que se
             // puede leer. Pedir un entero positivo igual es lo mínimo honesto.
-            'monto' => ['required', 'integer', 'min:'.($minimo === null ? 1 : (int) $minimo)],
+            // ⚠️ El tope faltaba, igual que en los montos de los pedidos: sin él un entero de
+            // catorce dígitos pasaba la validación y moría en el insert contra
+            // `cobranza_saldo_movimientos.monto`, que es `numeric(12,2)`. Va el máximo SIN
+            // centavos, porque uno con decimales lo rechazaría antes la regla `integer` y el
+            // mensaje hablaría de otra cosa.
+            'monto' => [
+                'required',
+                'integer',
+                'min:'.($minimo === null ? 1 : (int) $minimo),
+                'max:'.Monto::maximoEntero(),
+            ],
         ];
     }
 
@@ -48,6 +59,7 @@ class CargarSaldoRequest extends FormRequest
             'monto.min' => 'La carga mínima es de $'.(int) (Cadete::saldoMinimoSiSePuede() ?? 1)
                 .': con menos que eso el cadete sigue sin poder tomar pedidos.',
             'monto.integer' => 'El monto se carga en pesos enteros.',
+            'monto.max' => 'El monto máximo es $ '.Monto::comoTexto((string) Monto::maximoEntero()).'.',
         ];
     }
 }

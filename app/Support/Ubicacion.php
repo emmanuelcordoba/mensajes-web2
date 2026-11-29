@@ -89,9 +89,7 @@ class Ubicacion
      */
     public function estaEnCobertura(): bool
     {
-        $provincia = config('cobertura.provincia');
-
-        if (self::normalizar($this->provincia) !== self::normalizar(is_string($provincia) ? $provincia : null)) {
+        if (self::normalizar($this->provincia) !== self::normalizar(Cobertura::provincia())) {
             return false;
         }
 
@@ -141,17 +139,14 @@ class Ubicacion
     /**
      * Las localidades cubiertas, como lista de texto.
      *
+     * Queda acá como atajo porque la usan los mensajes de error de la API de integración, que
+     * le dicen al consumidor cuáles se aceptan. Quien lee la configuración es `Cobertura`.
+     *
      * @return list<string>
      */
     public static function localidades(): array
     {
-        $localidades = config('cobertura.localidades');
-
-        if (! is_array($localidades)) {
-            return [];
-        }
-
-        return array_values(array_map(static fn (mixed $l): string => (string) $l, $localidades));
+        return Cobertura::localidades();
     }
 
     protected static function texto(mixed $valor): ?string

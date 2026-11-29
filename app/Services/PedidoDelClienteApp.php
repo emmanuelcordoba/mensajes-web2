@@ -4,8 +4,12 @@ namespace App\Services;
 
 use App\Models\Cliente;
 use App\Models\LogEstadoPedido;
+use App\Models\ParadaPedido;
 use App\Models\Pedido;
 use App\Models\User;
+use App\Support\Direccion;
+use App\Support\Ubicacion;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -53,20 +57,95 @@ class PedidoDelClienteApp
     ];
 
     /**
-     * Los pedidos del cliente, el último movido primero.
+     * Cuántos pedidos devuelve el listado cuando nadie pide un límite.
      *
+     * ⚠️ **Es un tope de seguridad, no la página.** La app publicada no manda parámetros y
+     * espera el historial entero; esto acota el caso patológico sin que nadie note la
+     * diferencia. El cliente con más pedidos tiene 19.387 —seis años de historial— y su
+     * respuesta pesaba 5.121 KB: quinientos son unos 135 KB, y nadie llega scrolleando al
+     * pedido 501 de una lista de tarjetas.
+     *
+     * Es un cambio de comportamiento para los 22 clientes que pasan de mil, y está tomado a
+     * conciencia: lo que pierden es historial que esa pantalla no permite recorrer igual.
+     */
+    public const TOPE_DEL_LISTADO = 500;
+
+    /** Lo máximo que puede pedir una página, para que `limite` no sea una forma de volver atrás. */
+    public const MAXIMO_POR_PAGINA = 100;
+
+    /**
+     * Los pedidos del cliente, el más nuevo primero.
+     *
+     * ⚠️ **Ordena por `created_at` y no por `updated_at`, que es lo que hacía.** El cliente
+     * espera «mis últimos pedidos» y no «lo último que la central tocó», que hacía saltar al
+     * tope un pedido de hace un mes. Y sobre todo: **paginar por cursor sobre un campo que
+     * muta repite o saltea filas**, porque un pedido que se actualiza mientras alguien avanza
+     * de página se mueve de lugar. `created_at` no cambia nunca.
+     *
+     * ⚠️ **Sin parámetros devuelve lo mismo que antes**, hasta el tope. Es lo que deja que la
+     * app publicada siga andando sin enterarse: ella no manda nada y recibe su historial.
+     *
+     * @param  int|null  $limite  Cuántos traer. Null es el tope de seguridad.
+     * @param  int|null  $antesDe  El id del último pedido que ya tiene, para traer los
+     *                             siguientes. Si no es de este cliente, se ignora.
      * @return Collection<int, Pedido>
      */
-    public function suyos(Cliente $cliente): Collection
+    public function suyos(Cliente $cliente, ?int $limite = null, ?int $antesDe = null): Collection
     {
-        return Pedido::query()
+        $consulta = Pedido::query()
             ->where('cliente_id', $cliente->id)
-            ->orderByDesc('updated_at')
-            // Desempata dos pedidos movidos en el mismo instante, que sin esto salen en el
-            // orden que la base quiera. Es lo mismo que el chat.
+            ->orderByDesc('created_at')
+            // Desempata dos pedidos cargados en el mismo instante, que sin esto salen en el
+            // orden que la base quiera. Y es lo que hace que el cursor sea exacto: sin un
+            // desempate estable, dos pedidos del mismo segundo pueden cruzarse entre páginas.
             ->orderByDesc('id')
             ->with('cadete.user.foto')
-            ->get();
+            ->limit($limite !== null
+                ? min($limite, self::MAXIMO_POR_PAGINA)
+                : self::TOPE_DEL_LISTADO);
+
+        $this->desde($consulta, $cliente, $antesDe);
+
+        return $consulta->get();
+    }
+
+    /**
+     * Corre el cursor: deja sólo lo que viene DESPUÉS del pedido que la app ya tiene.
+     *
+     * ⚠️ **Es un cursor y no un `OFFSET`**, y la diferencia importa en esta pantalla: con
+     * offset, un pedido nuevo cargado mientras el cliente avanza corre todo un lugar y la
+     * página siguiente le repite el último que ya vio. Acá la posición es un pedido concreto,
+     * así que lo que entra arriba no afecta lo que viene abajo.
+     *
+     * ⚠️ **La comparación es por el par `(created_at, id)` y no sólo por la fecha**: dos
+     * pedidos del mismo instante tienen que quedar de un lado o del otro, nunca en los dos.
+     * PostgreSQL compara tuplas directamente, que es exactamente el orden de arriba al revés.
+     *
+     * ⚠️ **El cursor se resuelve contra los pedidos DE ESTE CLIENTE.** Un id ajeno o
+     * inventado no corre nada y la página sale desde el principio: no filtra información de
+     * otro cliente ni hace falta contestar un error por un parámetro que la app controla.
+     *
+     * @param  Builder<Pedido>  $consulta
+     */
+    protected function desde(Builder $consulta, Cliente $cliente, ?int $antesDe): void
+    {
+        if ($antesDe === null) {
+            return;
+        }
+
+        $ultimo = Pedido::query()
+            ->where('cliente_id', $cliente->id)
+            ->whereKey($antesDe)
+            ->first(['id', 'created_at']);
+
+        if ($ultimo === null) {
+            return;
+        }
+
+        $consulta->whereRaw('(pedidos.created_at, pedidos.id) < (?, ?)', [
+            $ultimo->created_at,
+            $ultimo->id,
+        ]);
     }
 
     /** Si este pedido es de este cliente. */
@@ -169,6 +248,13 @@ class PedidoDelClienteApp
             $pedido->user_id = $cuenta->id;
             $pedido->save();
 
+            // Y el recorrido: los mismos dos extremos desarmados, que es lo que no se puede
+            // sacar del texto de arriba. Va después del `save()` porque una parada es una fila
+            // hija y necesita el `pedido_id`, y adentro de esta transacción porque un pedido a
+            // medio escribir no sirve.
+            self::ponerElExtremo($pedido, ParadaPedido::ORDEN_DEL_ORIGEN, 'origen', $datos);
+            self::ponerElExtremo($pedido, ParadaPedido::ORDEN_DEL_DESTINO, 'destino', $datos);
+
             LogEstadoPedido::registrar($pedido, LogEstadoPedido::CLIENTE_APP, userId: $cuenta->id);
 
             // `numero` lo escribe PostgreSQL al insertar.
@@ -177,18 +263,62 @@ class PedidoDelClienteApp
     }
 
     /**
-     * «San Luis 312 3B, San Miguel de Tucumán»: calle y altura, el depto si vino, y la
-     * localidad después de la coma.
+     * Guarda un extremo como parada del recorrido: calle, depto, localidad, coordenadas y
+     * `place_id`.
      *
-     * ⚠️ El sistema viejo pregunta `$request->has('direccion_origen_depto')`, y `has()` es
-     * verdadero cuando la clave está aunque valga null: la app la manda siempre, así que la
-     * dirección quedaba con un espacio de más antes de la coma. Acá se mira si tiene algo.
+     * ⚠️ **Es lo que hasta ahora se tiraba.** La app manda los campos separados y además tiene
+     * el punto del autocompletado; el servidor pegaba todo en un texto y perdía el resto. Con
+     * eso, lo único que se podía ofrecer como «dirección reciente» era una tira de texto que
+     * para cotizar había que volver a geocodificar: una llamada a Google por cada sugerencia
+     * que el cliente toca, adivinando sobre un texto que ya fue ambiguo una vez.
+     *
+     * ⚠️ **El punto es opcional y la parada se escribe igual.** La app publicada no lo manda,
+     * y la calle y la localidad sí: esa parada queda sin coordenadas, que es un estado normal
+     * y permanente de la tabla. Que no entre un `place_id` sin coordenadas lo cuida
+     * `ParadaPedido::ponerElPunto()`, que es donde está esa regla para los tres caminos que
+     * escriben pedidos, y además un CHECK en la tabla.
+     *
+     * ⚠️ **La localidad es la que mandó la persona**, no una que el servidor haya verificado.
+     * Es la diferencia con la API de integración, que escribe en esta misma columna la que
+     * devolvió Google.
+     *
+     * Se asignan una por una, como el resto de lo que escribe este servicio: lo que entra es
+     * una lista escrita acá y no lo que venga en el cuerpo.
+     *
+     * @param  int  $orden  La posición en el recorrido: hoy 1 el origen y 2 el destino.
+     * @param  'origen'|'destino'  $extremo  El prefijo con que los nombra el cuerpo del alta.
+     * @param  array<string, mixed>  $datos  Ya validados.
+     */
+    protected static function ponerElExtremo(Pedido $pedido, int $orden, string $extremo, array $datos): void
+    {
+        $campo = 'direccion_'.$extremo.'_';
+
+        $lat = $datos[$campo.'lat'] ?? null;
+        $lon = $datos[$campo.'lon'] ?? null;
+        $placeId = $datos[$campo.'place_id'] ?? null;
+
+        $punto = new Ubicacion;
+        $punto->placeId = is_string($placeId) && $placeId !== '' ? $placeId : null;
+        $punto->lat = is_numeric($lat) ? (float) $lat : null;
+        $punto->lng = is_numeric($lon) ? (float) $lon : null;
+
+        $pedido->ponerLaParada(
+            $orden,
+            $datos[$campo.'calle_altura'],
+            $datos[$campo.'depto'] ?? null,
+            $datos[$campo.'localidad'],
+            $punto,
+        );
+    }
+
+    /**
+     * El formato vive en `Support\Direccion` y no acá, porque lo necesitan dos lados: el
+     * pedido y las direcciones guardadas del cliente, que tienen que verse igual y además
+     * mantener en sincronía `clientes.direccion`, la que lee el panel.
      */
     protected static function armarDireccion(string $calleYAltura, ?string $depto, string $localidad): string
     {
-        $depto = trim((string) $depto);
-
-        return trim($calleYAltura).($depto === '' ? '' : ' '.$depto).', '.trim($localidad);
+        return Direccion::armar($calleYAltura, $depto, $localidad);
     }
 
     /** Un monto que puede no venir. */

@@ -6,6 +6,8 @@ use App\Models\Cliente;
 use App\Models\MotivoBloqueo;
 use App\Models\Rol;
 use App\Models\User;
+use App\Support\IpsPermitidas;
+use Closure;
 use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
@@ -115,9 +117,15 @@ class UserForm
                                 ? 'Es tu propia cuenta: el rol lo tiene que cambiar otro administrador.'
                                 : null),
 
-                        Select::make('cliente_restringido_id')
-                            ->label('Comercio que ve')
-                            ->relationship('clienteRestringido', 'nombre_mostrado')
+                        Select::make('cliente_asignado_id')
+                            // ⚠️ La etiqueta cambia con el rol porque la cosa cambia con el
+                            // rol: para un comercio es qué pedidos ve, para una integración
+                            // es a quién se le factura. Una sola etiqueta tendría que mentir
+                            // en uno de los dos.
+                            ->label(fn (Get $get): string => self::esIntegracion($get('rol_id'))
+                                ? 'Cliente al que se le factura'
+                                : 'Comercio que ve')
+                            ->relationship('clienteAsignado', 'nombre_mostrado')
                             // ⚠️ Con el número además del nombre: hay nombres repetidos
                             // entre los clientes, y un select con tres «Dasani SAS» no
                             // dice a cuál se está apuntando. Mismo problema que tuvo la
@@ -128,11 +136,64 @@ class UserForm
                             // Sin preload: son más de nueve mil clientes.
                             ->searchable(['numero', 'nombre_mostrado'])
                             ->preload(false)
-                            // Sólo significa algo para un comercio. Para los demás roles
-                            // la columna queda en null, que es lo que corresponde.
-                            ->visible(fn (Get $get): bool => self::esComercio($get('rol_id')))
-                            ->required(fn (Get $get): bool => self::esComercio($get('rol_id')))
-                            ->helperText('Los pedidos que esta cuenta puede ver son los de este comercio.'),
+                            // Significa algo para dos roles. Para el resto la columna queda
+                            // en null, que es lo que corresponde.
+                            ->visible(fn (Get $get): bool => self::necesitaClienteAsignado($get('rol_id')))
+                            ->required(fn (Get $get): bool => self::necesitaClienteAsignado($get('rol_id')))
+                            ->helperText(fn (Get $get): string => self::esIntegracion($get('rol_id'))
+                                ? 'Los pedidos que este tercero cargue por la API se le imputan a este cliente.'
+                                : 'Los pedidos que esta cuenta puede ver son los de este comercio.'),
+                    ]),
+
+                /*
+                | ⚠️ **Sólo para una cuenta de integración**, porque sólo ahí significa algo:
+                | el control está en el middleware de `api/clientesapi/*` y no mira a nadie
+                | más. Un campo visible en todas las cuentas prometería un control que no
+                | existe para las otras.
+                */
+                Section::make('Desde dónde puede llamar a la API')
+                    ->visible(fn (Get $get): bool => self::esIntegracion($get('rol_id')))
+                    ->components([
+                        Textarea::make('ips_api_permitidas')
+                            ->label('IP autorizadas')
+                            ->rows(4)
+                            // ⚠️ La columna es un arreglo y el campo es texto, así que la
+                            // conversión va en los dos sentidos y en un solo lugar: ver
+                            // `IpsPermitidas`. `null` al deshidratar es «sin lista», que es
+                            // lo que el CHECK de la columna exige.
+                            ->formatStateUsing(fn (mixed $state): ?string => IpsPermitidas::comoTexto(
+                                is_array($state) ? array_values(array_map(strval(...), $state)) : null,
+                            ))
+                            ->dehydrateStateUsing(fn (?string $state): ?array => IpsPermitidas::normalizar($state))
+                            ->helperText('Una por línea. Vacío significa que se acepta desde cualquier lado, '
+                                .'que es como viene. Se puede poner un rango: 181.10.20.0/24.')
+                            /*
+                            | ⚠️ **Se valida línea por línea y con mensaje propio.** No hay
+                            | regla `ip` que acepte CIDR, y aceptar una línea que la
+                            | comparación no entiende es cargar una lista que parece puesta y
+                            | no autoriza a nadie: la cuenta queda afuera de su propia API.
+                            */
+                            ->rule(function (): Closure {
+                                return function (string $atributo, mixed $valor, Closure $falla): void {
+                                    $lineas = IpsPermitidas::normalizar(is_string($valor) ? $valor : null) ?? [];
+
+                                    if (count($lineas) > IpsPermitidas::MAXIMO) {
+                                        $falla('Entran hasta '.IpsPermitidas::MAXIMO.' direcciones. '
+                                            .'Si hacen falta más, conviene un rango.');
+
+                                        return;
+                                    }
+
+                                    foreach ($lineas as $linea) {
+                                        if (! IpsPermitidas::esValida($linea)) {
+                                            $falla('«'.$linea.'» no es una IP ni un rango: se espera '
+                                                .'181.10.20.30 o 181.10.20.0/24.');
+
+                                            return;
+                                        }
+                                    }
+                                };
+                            }),
                     ]),
 
                 Section::make('Bloqueo')
@@ -183,13 +244,32 @@ class UserForm
             ]);
     }
 
-    /** Si el rol elegido es el de un comercio, que es el único que mira un cliente. */
-    protected static function esComercio(mixed $rolId): bool
+    /**
+     * Si el rol elegido exige tener un cliente atado.
+     *
+     * Son dos, y por motivos distintos: un comercio `restringido`, para saber qué pedidos ve
+     * (PANEL-3), y una integración `cliente_api`, para saber a quién se le facturan los
+     * pedidos que carga por la API (API 5/7). Ver `User::clienteAsignado()`.
+     */
+    protected static function necesitaClienteAsignado(mixed $rolId): bool
+    {
+        return in_array(self::rol($rolId), [Rol::RESTRINGIDO, Rol::CLIENTE_API], true);
+    }
+
+    /** Si el rol elegido es el de una integración de terceros. */
+    protected static function esIntegracion(mixed $rolId): bool
+    {
+        return self::rol($rolId) === Rol::CLIENTE_API;
+    }
+
+    protected static function rol(mixed $rolId): ?string
     {
         if (blank($rolId)) {
-            return false;
+            return null;
         }
 
-        return Rol::query()->whereKey($rolId)->value('rol') === Rol::RESTRINGIDO;
+        $rol = Rol::query()->whereKey($rolId)->value('rol');
+
+        return is_string($rol) ? $rol : null;
     }
 }

@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Configuracion;
 use App\Models\Pedido;
+use App\Support\Monto;
+use RuntimeException;
 
 /**
  * Cuánto sale un viaje: la tarifa, tal como la calcula el sistema viejo.
@@ -97,6 +99,76 @@ class Cotizador
         $total = bcadd($total, $this->porLaGarantia($garantia), 4);
 
         return self::conDosDecimales($total);
+    }
+
+    /**
+     * La garantía más grande que se puede recibir sin que el precio se salga de la columna.
+     *
+     * ⚠️ **No alcanza con que la garantía entre en `pedidos.garantia`**, y es la parte que no
+     * se ve: la garantía SUMA al costo —`COSTO_GARANTIA` por cada mil enteros—, así que una
+     * garantía que entra en su columna puede producir un `pedidos.valor` que no. Con los
+     * valores de producción el tope termina siendo el de la columna y esto no recorta nada;
+     * el día que `COSTO_GARANTIA` suba de golpe, recorta solo.
+     *
+     * ⚠️ **Reserva el costo base más chico que puede tener una cotización**: el mínimo, con
+     * el retorno más caro aplicado. Un viaje más largo tiene una base mayor, pero para que la
+     * DISTANCIA sola desborde la columna harían falta millones de kilómetros y las dos puntas
+     * tienen que caer en las cinco localidades de la cobertura. La garantía es la única
+     * entrada de este cálculo que llega sin techo desde afuera, y es la que se acota.
+     *
+     * ⚠️ **Si falta una configuración, el tope es el de la columna y no explota.** El resto
+     * del servicio frena a propósito cuando falta una clave, pero esto corre en la VALIDACIÓN
+     * de cada petición: tirar acá convertiría una configuración ausente en un 500 para todo
+     * el que pida algo, incluso sin mandar plata. El cálculo sigue frenando igual unas líneas
+     * después, así que nada queda tapado.
+     *
+     * @return numeric-string
+     */
+    public static function garantiaMaxima(): string
+    {
+        $deLaColumna = Monto::maximo();
+
+        try {
+            $porCadaMil = Configuracion::numeroCrudo('COSTO_GARANTIA');
+            $base = self::baseReservada();
+        } catch (RuntimeException) {
+            return $deLaColumna;
+        }
+
+        // Sin adicional por garantía, lo único que la acota es la columna.
+        if (bccomp($porCadaMil, '0', 4) <= 0) {
+            return $deLaColumna;
+        }
+
+        $paraElAdicional = bcsub($deLaColumna, $base, 2);
+
+        if (bccomp($paraElAdicional, '0', 2) <= 0) {
+            return '0.00';
+        }
+
+        // Cuántos miles caben, y hasta dónde llega ese mismo mil: la tarifa cuenta miles
+        // ENTEROS, así que 1.999 paga lo mismo que 1.000 y puede entrar completo.
+        $miles = bcdiv($paraElAdicional, $porCadaMil, 0);
+        $tope = bcadd(bcmul($miles, self::PASO_DE_GARANTIA, 2), '999.99', 2);
+
+        return bccomp($tope, $deLaColumna, 2) < 0 ? $tope : $deLaColumna;
+    }
+
+    /**
+     * El costo base más chico que puede salir de una cotización: el mínimo, con retorno.
+     *
+     * @return numeric-string
+     */
+    protected static function baseReservada(): string
+    {
+        $minimo = Configuracion::numeroCrudo('COSTO_MINIMO');
+
+        // El retorno más caro de los dos, porque reservar de menos es el error que importa.
+        $corto = Configuracion::numeroCrudo('COSTO_RETORNO');
+        $largo = Configuracion::numeroCrudo('COSTO_RETORNO_5KM');
+        $porcentaje = bccomp($corto, $largo, 4) >= 0 ? $corto : $largo;
+
+        return bcadd($minimo, bcmul($minimo, bcdiv($porcentaje, '100', 8), 4), 2);
     }
 
     /**

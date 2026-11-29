@@ -151,21 +151,25 @@ test('an unverified mailbox is a 424 and a fresh code, not a failed login', func
     expect($cliente->user->fresh()->codigo_de_verificacion)->not->toBeNull();
 });
 
-test('the 424 does not carry the account, because it cannot reach the app anyway', function () {
-    // ⚠️ `login.page.ts:42` hace `setUser(error.user)`, pero `error` es el
-    // `HttpErrorResponse` de Angular y no tiene propiedad `user`: el cuerpo vive en
-    // `error.error`. Ese modelo entero no llega con NINGUNA forma que le demos al cuerpo, y
-    // la pantalla siguiente hace `this.user._id` sobre un `undefined`. El camino está roto
-    // en la app publicada y se arregla del lado de la app.
-    unClienteConCuenta([], ['email_verified_at' => null]);
+test('the 424 carries the account id, and nothing else of the account', function () {
+    // ⚠️ El id es lo único con que la app puede seguir: `verificar/{user}` se identifica
+    // por el id de la cuenta y no tiene variante por email, así que sin esto el camino
+    // login → «correo no verificado» → verificar no cierra. La app lo lee de
+    // `error.error.user._id` —`login.page.ts`—, porque el cuerpo de un `HttpErrorResponse`
+    // de Angular vive en `.error`; el sistema viejo lo mandaba donde la app nunca podía
+    // leerlo, y encima mandaba el modelo entero.
+    $cliente = unClienteConCuenta([], ['email_verified_at' => null]);
 
     $respuesta = $this->postJson('/api/clientesapp/login', [
         'email' => 'cliente@example.test',
         'password' => 'LaClave.1',
     ])->assertStatus(424);
 
-    expect($respuesta->json())->not->toHaveKey('user')
-        ->and($respuesta->json('error'))->toBe('El email no está verificado.');
+    expect($respuesta->json('error'))->toBe('El email no está verificado.')
+        ->and($respuesta->json('user._id'))->toBe((string) $cliente->user->id)
+        // Sólo el id: ni `rol_id`, ni `bloqueado`, ni `deleted_at`, ni el email. Es la
+        // misma lista corta de SEC-14.
+        ->and(array_keys($respuesta->json('user')))->toBe(['_id']);
 });
 
 test('an unverified mailbox does not burn login attempts', function () {

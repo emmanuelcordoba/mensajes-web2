@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\CadeteApp\V1\CadeteController;
 use App\Http\Controllers\Api\CadeteApp\V1\CobranzaController;
+use App\Http\Controllers\Api\CadeteApp\V1\ErrorLogController;
 use App\Http\Controllers\Api\CadeteApp\V1\MensajeController;
 use App\Http\Controllers\Api\CadeteApp\V1\PedidoController;
 use App\Http\Controllers\Api\CadeteApp\V1\PostulacionController;
@@ -42,8 +43,8 @@ use Illuminate\Support\Facades\Route;
 */
 
 /*
-| Las tres públicas: por donde se entra, por donde se pide trabajo y por donde se recupera
-| la contraseña.
+| Las públicas: por donde se entra, por donde se pide trabajo, por donde se recupera la
+| contraseña y por donde las apps avisan que algo se les rompió.
 |
 | ⚠️ **Las dos de la contraseña las comparten las dos apps**, y en el sistema viejo viven en
 | `Api/Auth/`, afuera de los cuatro consumidores, justamente porque no son de uno solo. Acá
@@ -60,6 +61,26 @@ Route::post('password/sendcode', [RecuperarContrasenaController::class, 'enviarC
     ->name('api.cadete-app.v1.password.codigo');
 Route::post('password/reset', [RecuperarContrasenaController::class, 'restablecer'])
     ->name('api.cadete-app.v1.password.reset');
+
+/*
+| Y la cuarta: lo que las apps reportan cuando algo se les rompió en el teléfono.
+|
+| ⚠️ **También la comparten las dos apps**, por lo mismo que las dos de la contraseña: en el
+| sistema viejo vive en `Api\ErrorLogController`, afuera de los cuatro consumidores. Las dos
+| la piden como `/api/errors` —`error-report.service.ts` en cada repositorio— y así se queda.
+|
+| ⚠️ **El nombre no lleva consumidor**, al revés que todas las demás, y es a propósito: no es
+| de la app del cadete, es de las dos. Las de la contraseña se llaman `api.cadete-app.v1.…`
+| porque ya se llamaban así; ésta nace sin dueño y conviene que se note.
+|
+| ⚠️ **Es pública a propósito**: buena parte de lo que interesa pasa sin sesión —el login que
+| falla, el token vencido, el arranque que no levanta—. El controlador se queda con la cuenta
+| cuando el token viene y todavía vale.
+|
+| ⚠️ **Tiene su propio balde de pedidos**, para que una app en un bucle de errores no se coma
+| los 120 por minuto que ese mismo teléfono necesita para trabajar. Ver `AppServiceProvider`.
+*/
+Route::post('errors', [ErrorLogController::class, 'store'])->name('api.errors.store');
 
 /*
 | Y lo que necesita un token.

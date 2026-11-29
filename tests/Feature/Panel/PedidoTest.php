@@ -164,6 +164,32 @@ test('the money stays a string, so no cents are lost on the way out', function (
         );
 });
 
+test('the reference of the third party is on the screen, because that is what they phone about', function () {
+    /*
+    | ⚠️ Un pedido que entró por la API tiene dos números: el nuestro y el del tercero. Cuando
+    | algo no cuadra, el que llama dice el suyo — así que tiene que estar acá y no sólo en la
+    | respuesta de la API, que la oficina no ve. Ver API 3/7.
+    */
+    $pedido = Pedido::factory()->create([
+        'plataforma_origen' => Pedido::PLATAFORMA_API,
+        'referencia_externa' => 'ORD-7781',
+    ]);
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->get("/panel/pedidos/{$pedido->id}")
+        ->assertInertia(fn ($pagina) => $pagina->where('pedido.referencia_externa', 'ORD-7781'));
+});
+
+test('and it is null for every order that did not come from the API', function () {
+    // La pantalla no dibuja el dato cuando está vacío, así que los pedidos del mostrador y de
+    // la app siguen viéndose igual que antes.
+    $pedido = Pedido::factory()->create(['plataforma_origen' => Pedido::PLATAFORMA_WEB]);
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->get("/panel/pedidos/{$pedido->id}")
+        ->assertInertia(fn ($pagina) => $pagina->where('pedido.referencia_externa', null));
+});
+
 test('the cadete travels as a movil number and the client as a name', function () {
     $cliente = Cliente::factory()->create(['numero' => 4101]);
     $cadete = Cadete::factory()->create(['numero_movil' => 68]);

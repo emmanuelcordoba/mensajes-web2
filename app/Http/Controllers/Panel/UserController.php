@@ -37,7 +37,7 @@ class UserController extends Controller
         $this->authorize('viewAny', User::class);
 
         $usuarios = User::query()
-            ->with(['rol:id,rol,display_rol', 'clienteRestringido:id,numero,nombre_mostrado'])
+            ->with(['rol:id,rol,display_rol', 'clienteAsignado:id,numero,nombre_mostrado'])
             ->whereHas('rol', fn (Builder $rol) => $rol->whereIn('rol', Rol::DEL_PANEL))
             ->orderBy('name')
             ->paginate(10)
@@ -48,7 +48,7 @@ class UserController extends Controller
                 'iniciales' => $usuario->iniciales,
                 'color' => $usuario->color,
                 'rol' => $usuario->rol?->display_rol,
-                'comercio' => $usuario->clienteRestringido?->nombre_mostrado,
+                'comercio' => $usuario->clienteAsignado?->nombre_mostrado,
                 // La misma pregunta que hace el controlador antes de escribir.
                 'puede_editarse' => request()->user()?->can('update', $usuario) ?? false,
                 'puede_borrarse' => request()->user()?->can('delete', $usuario) ?? false,
@@ -92,8 +92,8 @@ class UserController extends Controller
                 'iniciales' => $user->iniciales,
                 'color' => $user->color,
                 'rol_id' => $user->rol_id,
-                'cliente_restringido_id' => $user->cliente_restringido_id,
-                'comercio' => $user->clienteRestringido?->nombre_mostrado,
+                'cliente_asignado_id' => $user->cliente_asignado_id,
+                'comercio' => $user->clienteAsignado?->nombre_mostrado,
             ],
         ]);
     }
@@ -137,10 +137,11 @@ class UserController extends Controller
         $usuario->iniciales = $request->input('iniciales');
         $usuario->color = $request->input('color');
 
-        // Sólo un comercio mira un cliente; en los demás roles la columna vuelve a null,
-        // así que cambiar de rol no deja el vínculo viejo colgado.
-        $usuario->cliente_restringido_id = $request->esComercio()
-            ? $request->integer('cliente_restringido_id')
+        // Lo necesitan un comercio —para saber qué pedidos ve— y una integración —para saber
+        // a quién se le factura—. En los demás roles la columna vuelve a null, así que
+        // cambiar de rol no deja el vínculo viejo colgado.
+        $usuario->cliente_asignado_id = $request->necesitaClienteAsignado()
+            ? $request->integer('cliente_asignado_id')
             : null;
 
         // En blanco significa «no la toques». El cast `hashed` del modelo la encripta.

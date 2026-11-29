@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Users;
 use App\Filament\Resources\Users\Pages\CreateUser;
 use App\Filament\Resources\Users\Pages\EditUser;
 use App\Filament\Resources\Users\Pages\ListUsers;
+use App\Filament\Resources\Users\RelationManagers\CredencialesRelationManager;
 use App\Filament\Resources\Users\Schemas\UserForm;
 use App\Filament\Resources\Users\Tables\UsersTable;
 use App\Models\User;
@@ -31,10 +32,11 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
  * queda satisfecha sola mientras /admin sea de admins, pero no está comprobada acá. Es
  * la otra razón por la que abrir /admin a `empleado` no es sólo cambiar una línea.
  *
- * Lo que NO está, y es a propósito: el token de integración de las cuentas `cliente_api`.
- * En el sistema viejo se emite al crear la cuenta y se muestra una sola vez (SEC-5), y
- * se puede regenerar. Acá la API todavía no está portada, así que emitir un token sería
- * emitirlo contra nada. Va cuando vaya la API.
+ * ⚠️ **La credencial de integración de las cuentas `cliente_api` se emite desde acá**, y
+ * hasta que se hizo la API estaba portada pero inservible: nadie tenía con qué llamarla.
+ * El token se muestra una sola vez y no queda guardado (SEC-5), se acota con permisos y se
+ * rota revocando el anterior. Ver `EmitirCredencial` y `CredencialesRelationManager`, y el
+ * por qué del esquema en `CredencialDeIntegracion`.
  */
 class UserResource extends Resource
 {
@@ -72,7 +74,8 @@ class UserResource extends Resource
     public static function getRelations(): array
     {
         return [
-            //
+            // Se dibuja sólo para las cuentas de integración. Ver `canViewForRecord()`.
+            CredencialesRelationManager::class,
         ];
     }
 

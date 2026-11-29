@@ -29,7 +29,7 @@ export type CuentaEditable = {
     iniciales: string | null;
     color: string | null;
     rol_id: number | null;
-    cliente_restringido_id: number | null;
+    cliente_asignado_id: number | null;
     comercio: string | null;
 };
 
@@ -153,9 +153,9 @@ export default function UserForm({
                             <ElegirComercio
                                 nombreInicial={usuario?.comercio ?? null}
                                 idInicial={
-                                    usuario?.cliente_restringido_id ?? null
+                                    usuario?.cliente_asignado_id ?? null
                                 }
-                                error={errors.cliente_restringido_id}
+                                error={errors.cliente_asignado_id}
                             />
                         )}
                     </Card>
@@ -255,7 +255,7 @@ function ElegirComercio({
 
             <input
                 type="hidden"
-                name="cliente_restringido_id"
+                name="cliente_asignado_id"
                 value={elegido?.id ?? ''}
             />
 

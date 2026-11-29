@@ -23,6 +23,30 @@ class AppServiceProvider extends ServiceProvider
     public const UBICACIONES_POR_MINUTO = 10;
 
     /**
+     * Cuántos reportes de error por minuto, que también tienen el suyo.
+     *
+     * Treinta es holgado para una app sana —reporta cuando algo falla, no a intervalo— y
+     * acota al teléfono que entró en un bucle. El porqué de que tenga balde propio es el
+     * mismo que el de la ubicación y está abajo.
+     */
+    public const REPORTES_DE_ERROR_POR_MINUTO = 30;
+
+    /**
+     * Cuántas consultas por minuto puede hacer una integración, en su propio balde.
+     *
+     * Sesenta es una por segundo, holgado para quien sigue sus pedidos: un tercero con
+     * treinta pedidos en la calle preguntando por todos cada treinta segundos usa sesenta. Y
+     * acota al que escribió un bucle, que es de quien hay que defenderse.
+     */
+    public const CONSULTAS_DE_LA_API_POR_MINUTO = 60;
+
+    /** Las rutas de lectura de la API de integración, que comparten ese balde. */
+    public const CONSULTAS_DE_LA_API = [
+        'api.cliente-api.v1.pedidos.show',
+        'api.cliente-api.v1.pedidos.por-referencia',
+    ];
+
+    /**
      * Register any application services.
      */
     public function register(): void
@@ -61,13 +85,18 @@ class AppServiceProvider extends ServiceProvider
      *
      * ⚠️ Diez por minuto es generoso para un cliente sano: la app manda cada 50 metros con
      * un freno de 15 segundos, o sea unas cuatro por minuto como techo.
+     *
+     * ⚠️ **El reporte de errores tiene balde propio por lo mismo.** Una app que entró en un
+     * bucle de errores reporta a la velocidad del bucle, y es justo cuando esa persona más
+     * necesita sus 120 para seguir trabajando. Además es una ruta pública que escribe: sin
+     * un tope aparte, cualquiera llena `error_logs` desde afuera sin tocar nada más.
      */
     protected function configureRateLimiting(): void
     {
         RateLimiter::for('api', function (Request $peticion): array {
-            // Por cuenta cuando hay token, y por IP cuando no: las tres rutas públicas de
-            // la app del cadete —login, postulación y el reseteo— entran sin cuenta, y una
-            // de ellas acepta cuatro imágenes de hasta 4 MB.
+            // Por cuenta cuando hay token, y por IP cuando no: las rutas públicas —login,
+            // postulación, el reseteo y el reporte de errores— entran sin cuenta, y una de
+            // ellas acepta cuatro imágenes de hasta 4 MB.
             $quien = $peticion->user()?->getAuthIdentifier() ?? $peticion->ip();
 
             $limites = [];
@@ -75,6 +104,35 @@ class AppServiceProvider extends ServiceProvider
             if ($peticion->routeIs('api.cadete-app.v1.ubicacion')) {
                 $limites[] = Limit::perMinute(self::UBICACIONES_POR_MINUTO)
                     ->by('ubicacion|'.$quien);
+            }
+
+            if ($peticion->routeIs('api.errors.store')) {
+                $limites[] = Limit::perMinute(self::REPORTES_DE_ERROR_POR_MINUTO)
+                    ->by('errores|'.$quien);
+            }
+
+            /*
+            | Las consultas de la integración, en un balde propio Y SIN el general.
+            |
+            | ⚠️ **Es la única ruta que no suma al balde de 120, y es a propósito.** Un
+            | tercero que sigue sus pedidos consulta mucho más de lo que da de alta, así que
+            | con el balde compartido sesenta consultas se comen la mitad del presupuesto con
+            | el que tiene que poder seguir cargando pedidos. La promesa que hace falta es
+            | «ninguna cantidad de consultas te impide dar de alta», y eso sólo se cumple si
+            | la lectura no toca el balde del alta. Igual queda acotada: sesenta por minuto es
+            | un tope, no una barra libre.
+            |
+            | ⚠️ **Y por eso es un `return` temprano y no un límite más.** Agregarlo a la
+            | lista dejaría los dos, que es lo que hace la ubicación: ahí el balde propio
+            | protege del caso desbocado —817 en un minuto— pero sus diez siguen descontando
+            | de los 120. Con diez eso es ruido; con sesenta sería la mitad. La ubicación se
+            | deja como está: es de la app del cadete y otra tarjeta.
+            */
+            if ($peticion->routeIs(self::CONSULTAS_DE_LA_API)) {
+                return [
+                    Limit::perMinute(self::CONSULTAS_DE_LA_API_POR_MINUTO)
+                        ->by('consultas-api|'.$quien),
+                ];
             }
 
             $limites[] = Limit::perMinute(self::PEDIDOS_POR_MINUTO)->by('api|'.$quien);

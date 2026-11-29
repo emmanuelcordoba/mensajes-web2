@@ -39,7 +39,7 @@ test('a restricted account only reaches the orders of its own shop', function ()
 
     $cuenta = User::factory()->create([
         'rol_id' => $restringido->id,
-        'cliente_restringido_id' => $comercio->id,
+        'cliente_asignado_id' => $comercio->id,
     ]);
 
     $propio = Pedido::factory()->create(['cliente_id' => $comercio->id]);
@@ -128,16 +128,16 @@ test('a blocked account can only be blocked for a known reason', function () {
 
 test('the two client relations point in opposite directions', function () {
     // cliente() es el cliente de la app que cuelga del usuario: la FK vive en
-    // clientes. clienteRestringido() es al revés, el usuario apunta a un cliente que
+    // clientes. clienteAsignado() es al revés, el usuario apunta a un cliente que
     // ya existe para mirar sus pedidos sin ser su dueño. Ver PANEL-3.
     $user = User::factory()->create();
     $propio = Cliente::factory()->create(['user_id' => $user->id]);
     $ajeno = Cliente::factory()->create();
 
-    $user->update(['cliente_restringido_id' => $ajeno->id]);
+    $user->update(['cliente_asignado_id' => $ajeno->id]);
 
     expect($user->cliente->id)->toBe($propio->id)
-        ->and($user->clienteRestringido->id)->toBe($ajeno->id);
+        ->and($user->clienteAsignado->id)->toBe($ajeno->id);
 });
 
 test('a user knows their cadete, their photo and their orders', function () {

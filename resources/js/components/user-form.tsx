@@ -152,9 +152,7 @@ export default function UserForm({
                         {esComercio && (
                             <ElegirComercio
                                 nombreInicial={usuario?.comercio ?? null}
-                                idInicial={
-                                    usuario?.cliente_asignado_id ?? null
-                                }
+                                idInicial={usuario?.cliente_asignado_id ?? null}
                                 error={errors.cliente_asignado_id}
                             />
                         )}

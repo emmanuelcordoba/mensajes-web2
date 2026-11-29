@@ -9,19 +9,26 @@ viaje**, **dar de alta un pedido** y **consultar su estado**.
 
 ## 1. Antes de empezar
 
-| | |
-|---|---|
-| **Base** | `https://<dominio>/api/clientesapi/` |
-| **Formato** | JSON en la petición y en la respuesta |
-| **Cabecera obligatoria** | `Content-Type: application/json` |
-| **Autenticación** | `Authorization: Bearer <credencial>` |
-| **Zona horaria de las fechas** | `America/Argentina/Tucuman` |
+|                                |                                       |
+| ------------------------------ | ------------------------------------- |
+| **Base**                       | `https://<dominio>/api/clientesapi/`  |
+| **Formato**                    | JSON en la petición y en la respuesta |
+| **Cabecera obligatoria**       | `Content-Type: application/json`      |
+| **Autenticación**              | `Authorization: Bearer <credencial>`  |
+| **Zona horaria de las fechas** | `America/Argentina/Tucuman`           |
 
 > ⚠️ **Mandá siempre `Content-Type: application/json`.** Sin esa cabecera el cuerpo llega vacío
 > y la respuesta es esto, que es desconcertante porque las direcciones **sí** las mandaste:
 >
 > ```json
-> {"error":{"direccion_origen":["Falta la dirección de origen: mandá direccion_origen y localidad_origen, o origen_lat y origen_lng."]},"code":422}
+> {
+>     "error": {
+>         "direccion_origen": [
+>             "Falta la dirección de origen: mandá direccion_origen y localidad_origen, o origen_lat y origen_lng."
+>         ]
+>     },
+>     "code": 422
+> }
 > ```
 >
 > Un `multipart/form-data` también funciona, pero el camino probado es JSON.
@@ -56,11 +63,11 @@ Authorization: Bearer 123|abcdef...
 - **Tiene permisos.** Cada credencial se emite con uno o más de estos tres, y una petición a un
   endpoint cuyo permiso no tenés contesta **403** diciendo cuál le falta:
 
-| Permiso | Para qué |
-|---|---|
-| `pedidos:cotizar` | Cotizar un viaje |
-| `pedidos:crear` | Dar de alta un pedido |
-| `pedidos:leer` | Consultar el estado de tus pedidos |
+| Permiso           | Para qué                           |
+| ----------------- | ---------------------------------- |
+| `pedidos:cotizar` | Cotizar un viaje                   |
+| `pedidos:crear`   | Dar de alta un pedido              |
+| `pedidos:leer`    | Consultar el estado de tus pedidos |
 
 ### Desde qué IP se acepta tu credencial
 
@@ -132,12 +139,12 @@ Reglas:
 
 Es el punto que más confunde, así que vale repetirlo:
 
-| Campo | Qué es |
-|---|---|
-| `origen` | **De quién** sale el envío. Un nombre: «Panadería La Esquina» |
-| `destino` | **Quién** lo recibe. Un nombre: «Ana Gómez» |
-| `direccion_origen` | La calle y altura de donde se retira |
-| `direccion_destino` | La calle y altura de donde se entrega |
+| Campo               | Qué es                                                        |
+| ------------------- | ------------------------------------------------------------- |
+| `origen`            | **De quién** sale el envío. Un nombre: «Panadería La Esquina» |
+| `destino`           | **Quién** lo recibe. Un nombre: «Ana Gómez»                   |
+| `direccion_origen`  | La calle y altura de donde se retira                          |
+| `direccion_destino` | La calle y altura de donde se entrega                         |
 
 ---
 
@@ -149,41 +156,41 @@ Permiso: `pedidos:cotizar`. **No crea nada**, así que se puede llamar las veces
 
 ```json
 {
-  "direccion_origen": "San Luis 312",
-  "localidad_origen": "San Miguel de Tucumán",
-  "direccion_destino": "Muñecas 500",
-  "localidad_destino": "San Miguel de Tucumán",
-  "retorno_origen": false,
-  "envia_dinero_monto": 50000
+    "direccion_origen": "San Luis 312",
+    "localidad_origen": "San Miguel de Tucumán",
+    "direccion_destino": "Muñecas 500",
+    "localidad_destino": "San Miguel de Tucumán",
+    "retorno_origen": false,
+    "envia_dinero_monto": 50000
 }
 ```
 
-| Campo | Tipo | Obligatorio | Notas |
-|---|---|---|---|
-| `direccion_origen` | texto | ver §4 | Hasta 232 caracteres |
-| `localidad_origen` | texto | con `direccion_origen` | De la lista de §3 |
-| `origen_lat`, `origen_lng` | número | ver §4 | Entre -90/90 y -180/180 |
-| `direccion_destino` | texto | ver §4 | |
-| `localidad_destino` | texto | con `direccion_destino` | |
-| `destino_lat`, `destino_lng` | número | ver §4 | |
-| `retorno_origen` | booleano | no | Si el cadete vuelve al punto de partida. **Sube el precio** |
-| `envia_dinero_monto` | número | no | Plata que el cadete lleva en mano. **Sube el precio** |
+| Campo                        | Tipo     | Obligatorio             | Notas                                                       |
+| ---------------------------- | -------- | ----------------------- | ----------------------------------------------------------- |
+| `direccion_origen`           | texto    | ver §4                  | Hasta 232 caracteres                                        |
+| `localidad_origen`           | texto    | con `direccion_origen`  | De la lista de §3                                           |
+| `origen_lat`, `origen_lng`   | número   | ver §4                  | Entre -90/90 y -180/180                                     |
+| `direccion_destino`          | texto    | ver §4                  |                                                             |
+| `localidad_destino`          | texto    | con `direccion_destino` |                                                             |
+| `destino_lat`, `destino_lng` | número   | ver §4                  |                                                             |
+| `retorno_origen`             | booleano | no                      | Si el cadete vuelve al punto de partida. **Sube el precio** |
+| `envia_dinero_monto`         | número   | no                      | Plata que el cadete lleva en mano. **Sube el precio**       |
 
 ### Respuesta `200`
 
 ```json
 {
-  "ok": true,
-  "costo": "3000",
-  "distancia": 2445,
-  "tiempo_de_demora": "30 a 45 minutos"
+    "ok": true,
+    "costo": "3000",
+    "distancia": 2445,
+    "tiempo_de_demora": "30 a 45 minutos"
 }
 ```
 
-| Campo | Notas |
-|---|---|
-| `costo` | **Texto, no número.** Son pesos con hasta dos decimales; viaja como cadena para que no se pierdan centavos al convertir |
-| `distancia` | Metros, medidos manejando |
+| Campo              | Notas                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `costo`            | **Texto, no número.** Son pesos con hasta dos decimales; viaja como cadena para que no se pierdan centavos al convertir   |
+| `distancia`        | Metros, medidos manejando                                                                                                 |
 | `tiempo_de_demora` | Texto libre que configura la cadetería. **Hoy viene `null`**, porque no está cargado: no supongas que va a haber un texto |
 
 ---
@@ -196,37 +203,37 @@ Permiso: `pedidos:crear`. Cotiza y crea en una sola llamada.
 
 ```json
 {
-  "direccion_origen": "San Luis 312",
-  "localidad_origen": "San Miguel de Tucumán",
-  "direccion_destino": "Muñecas 500",
-  "localidad_destino": "San Miguel de Tucumán",
-  "origen": "Panadería La Esquina",
-  "destino": "Ana Gómez",
-  "destino_telefono": "3815551234",
-  "aclaracion_adicional": "Timbre 3, preguntar por Ana",
-  "retorno_origen": false,
-  "envia_dinero_monto": 50000,
-  "tipo_paquete": "Documentos",
-  "peso_paquete": "Hasta 10 kg",
-  "valor_declarado": 85000,
-  "gastronomia": false,
-  "referencia_externa": "ORD-7781"
+    "direccion_origen": "San Luis 312",
+    "localidad_origen": "San Miguel de Tucumán",
+    "direccion_destino": "Muñecas 500",
+    "localidad_destino": "San Miguel de Tucumán",
+    "origen": "Panadería La Esquina",
+    "destino": "Ana Gómez",
+    "destino_telefono": "3815551234",
+    "aclaracion_adicional": "Timbre 3, preguntar por Ana",
+    "retorno_origen": false,
+    "envia_dinero_monto": 50000,
+    "tipo_paquete": "Documentos",
+    "peso_paquete": "Hasta 10 kg",
+    "valor_declarado": 85000,
+    "gastronomia": false,
+    "referencia_externa": "ORD-7781"
 }
 ```
 
 Además de los campos de §5:
 
-| Campo | Tipo | Obligatorio | Notas |
-|---|---|---|---|
-| `origen` | texto | **sí** | De quién sale el envío. Hasta 255 |
-| `destino` | texto | **sí** | Quién lo recibe. Hasta 255 |
-| `destino_telefono` | texto | no | Hasta 20 caracteres |
-| `aclaracion_adicional` | texto | no | Hasta 1000. Lo lee el cadete |
-| `tipo_paquete` | texto | no | **Lista cerrada**, ver abajo |
-| `peso_paquete` | texto | no | **Lista cerrada**, ver abajo |
-| `valor_declarado` | número | no | Hasta 9.999.999.999,99 |
-| `gastronomia` | booleano | no | Marca el pedido como gastronómico. Hoy sólo se muestra en el panel: no cambia el precio |
-| `referencia_externa` | texto | no | **Muy recomendado**, ver §8 |
+| Campo                  | Tipo     | Obligatorio | Notas                                                                                   |
+| ---------------------- | -------- | ----------- | --------------------------------------------------------------------------------------- |
+| `origen`               | texto    | **sí**      | De quién sale el envío. Hasta 255                                                       |
+| `destino`              | texto    | **sí**      | Quién lo recibe. Hasta 255                                                              |
+| `destino_telefono`     | texto    | no          | Hasta 20 caracteres                                                                     |
+| `aclaracion_adicional` | texto    | no          | Hasta 1000. Lo lee el cadete                                                            |
+| `tipo_paquete`         | texto    | no          | **Lista cerrada**, ver abajo                                                            |
+| `peso_paquete`         | texto    | no          | **Lista cerrada**, ver abajo                                                            |
+| `valor_declarado`      | número   | no          | Hasta 9.999.999.999,99                                                                  |
+| `gastronomia`          | booleano | no          | Marca el pedido como gastronómico. Hoy sólo se muestra en el panel: no cambia el precio |
+| `referencia_externa`   | texto    | no          | **Muy recomendado**, ver §8                                                             |
 
 ### Las dos listas cerradas
 
@@ -255,28 +262,28 @@ guarda.
 
 ```json
 {
-  "ok": true,
-  "pedido": {
-    "id": 971358,
-    "numero": 48213,
-    "referencia_externa": "ORD-7781",
-    "estado": "Aceptado",
-    "origen": "Panadería La Esquina",
-    "direccion_origen": "San Luis 312, San Miguel de Tucumán",
-    "destino": "Ana Gómez",
-    "direccion_destino": "Muñecas 500, San Miguel de Tucumán",
-    "destino_telefono": "3815551234",
-    "aclaracion_adicional": "Timbre 3, preguntar por Ana",
-    "gastronomia": false,
-    "retorno_origen": false,
-    "envia_dinero_monto": "50000",
-    "tipo_paquete": "Documentos",
-    "peso_paquete": "Hasta 10 kg",
-    "valor_declarado": "85000",
-    "costo": "3450",
-    "created_at": "2026-11-28 18:21:34"
-  },
-  "distancia": 2445
+    "ok": true,
+    "pedido": {
+        "id": 971358,
+        "numero": 48213,
+        "referencia_externa": "ORD-7781",
+        "estado": "Aceptado",
+        "origen": "Panadería La Esquina",
+        "direccion_origen": "San Luis 312, San Miguel de Tucumán",
+        "destino": "Ana Gómez",
+        "direccion_destino": "Muñecas 500, San Miguel de Tucumán",
+        "destino_telefono": "3815551234",
+        "aclaracion_adicional": "Timbre 3, preguntar por Ana",
+        "gastronomia": false,
+        "retorno_origen": false,
+        "envia_dinero_monto": "50000",
+        "tipo_paquete": "Documentos",
+        "peso_paquete": "Hasta 10 kg",
+        "valor_declarado": "85000",
+        "costo": "3450",
+        "created_at": "2026-11-28 18:21:34"
+    },
+    "distancia": 2445
 }
 ```
 
@@ -314,15 +321,15 @@ GET /api/clientesapi/pedidos/referencia/ORD-7781
 completa.** No son los agrupados que ve un cliente en la app del teléfono: ésos son el texto de
 una pantalla y cambian cuando cambia la pantalla. Compará contra estos.
 
-| Estado | Qué significa |
-|---|---|
-| `Sin asignar` | Entró pero todavía no tiene precio ni cadete. Ver §10 |
-| `Aceptado` | Tiene precio y espera que se le asigne un cadete. **Es como nace un pedido normal de esta API** |
-| `Asignado` | Hay un cadete asignado |
-| `En curso` | El cadete lo está haciendo |
-| `Finalizado` | Entregado |
-| `Cancelado` | Se canceló. Ver §11 |
-| `Rechazado` | Se rechazó |
+| Estado        | Qué significa                                                                                   |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| `Sin asignar` | Entró pero todavía no tiene precio ni cadete. Ver §10                                           |
+| `Aceptado`    | Tiene precio y espera que se le asigne un cadete. **Es como nace un pedido normal de esta API** |
+| `Asignado`    | Hay un cadete asignado                                                                          |
+| `En curso`    | El cadete lo está haciendo                                                                      |
+| `Finalizado`  | Entregado                                                                                       |
+| `Cancelado`   | Se canceló. Ver §11                                                                             |
+| `Rechazado`   | Se rechazó                                                                                      |
 
 `Cotizado` existe en el sistema pero **no lo vas a ver en un pedido tuyo**: es el estado de un
 pedido que espera que un cliente acepte el precio desde la app, y tus pedidos no pasan por ahí.
@@ -411,14 +418,14 @@ tu sistema.
 Los rechazos de dirección vienen como **422** y el mensaje dice exactamente qué corregir. Son
 seis, y vale distinguirlos porque cada uno se arregla distinto:
 
-| Mensaje | Qué pasó | Qué hacer |
-|---|---|---|
-| `No se pudo ubicar la dirección de origen` (o de destino) | El mapa no encontró nada con ese texto | Revisá la calle y la altura |
-| `La dirección de X es ambigua. Precisala o mandá coordenadas.` | El mapa devolvió lo más parecido en vez de lo pedido. **No cotizamos sobre eso**: sería poner un precio calculado sobre otra dirección | Agregá precisión, o mandá coordenadas |
-| `La dirección de X está fuera del área de cobertura.` | Resolvió a una provincia o localidad que no cubrimos | Ver §3 |
-| `La dirección de X no existe en <localidad>: se encontró en <otra>.` | La dirección existe, pero en otra localidad de las cubiertas que la que declaraste | Corregí la localidad, o la dirección |
-| `No se encontró una ruta entre las dos direcciones.` | Las dos direcciones están bien pero no hay camino manejable entre ellas | Revisá que los dos puntos sean alcanzables |
-| `La localidad de X está fuera del área de cobertura. Localidades: …` | La localidad que mandaste no está en la lista — es validación, antes de tocar el mapa | Ver §3 |
+| Mensaje                                                              | Qué pasó                                                                                                                               | Qué hacer                                  |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `No se pudo ubicar la dirección de origen` (o de destino)            | El mapa no encontró nada con ese texto                                                                                                 | Revisá la calle y la altura                |
+| `La dirección de X es ambigua. Precisala o mandá coordenadas.`       | El mapa devolvió lo más parecido en vez de lo pedido. **No cotizamos sobre eso**: sería poner un precio calculado sobre otra dirección | Agregá precisión, o mandá coordenadas      |
+| `La dirección de X está fuera del área de cobertura.`                | Resolvió a una provincia o localidad que no cubrimos                                                                                   | Ver §3                                     |
+| `La dirección de X no existe en <localidad>: se encontró en <otra>.` | La dirección existe, pero en otra localidad de las cubiertas que la que declaraste                                                     | Corregí la localidad, o la dirección       |
+| `No se encontró una ruta entre las dos direcciones.`                 | Las dos direcciones están bien pero no hay camino manejable entre ellas                                                                | Revisá que los dos puntos sean alcanzables |
+| `La localidad de X está fuera del área de cobertura. Localidades: …` | La localidad que mandaste no está en la lista — es validación, antes de tocar el mapa                                                  | Ver §3                                     |
 
 > ⚠️ **El último no gasta una llamada al mapa y los otros sí.** Si mandás una localidad de la
 > lista desde el principio, los rechazos que te queden son los que de verdad dependen de la
@@ -431,7 +438,7 @@ seis, y vale distinguirlos porque cada uno se arregla distinto:
 Todos los errores tienen la misma forma:
 
 ```json
-{"error": "...", "code": 422}
+{ "error": "...", "code": 422 }
 ```
 
 El `error` es **texto** cuando el problema es uno solo, y un **objeto por campo** cuando es de
@@ -439,23 +446,27 @@ validación:
 
 ```json
 {
-  "error": {
-    "tipo_paquete": ["El tipo de paquete tiene que ser uno de: Documentos, Cajas, Productos frágiles, Electrónica."],
-    "localidad_origen": ["La localidad de origen está fuera del área de cobertura. Localidades: …"]
-  },
-  "code": 422
+    "error": {
+        "tipo_paquete": [
+            "El tipo de paquete tiene que ser uno de: Documentos, Cajas, Productos frágiles, Electrónica."
+        ],
+        "localidad_origen": [
+            "La localidad de origen está fuera del área de cobertura. Localidades: …"
+        ]
+    },
+    "code": 422
 }
 ```
 
-| Código | Cuándo | Qué hacer |
-|---|---|---|
-| `200` | Todo bien. También el reenvío idempotente de §8 | — |
-| `401` | Falta la credencial, o no es válida | Revisá la cabecera. Si funcionaba, puede haber vencido por inactividad o haber sido reemplazada: pedí una nueva |
-| `403` | La credencial no tiene el permiso de ese endpoint —el mensaje dice cuál falta—, **o** llamás desde una IP que no está en tu lista (§2) | Pedí una credencial con ese permiso, o avisá la IP nueva. **No regeneres la credencial**: no es eso |
-| `404` | Ese pedido no existe, o no es tuyo | — |
-| `422` | Validación o rechazo de dirección | Ver §12. **No reintentar sin cambiar nada** |
-| `429` | Te pasaste del tope por minuto | Esperá lo que diga la cabecera **`Retry-After`** (segundos) |
-| `503` | **Sólo en `cotizar`**: el servicio de mapas no responde | Reintentá en unos segundos. El alta, en cambio, crea el pedido igual: ver §10 |
+| Código | Cuándo                                                                                                                                 | Qué hacer                                                                                                       |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `200`  | Todo bien. También el reenvío idempotente de §8                                                                                        | —                                                                                                               |
+| `401`  | Falta la credencial, o no es válida                                                                                                    | Revisá la cabecera. Si funcionaba, puede haber vencido por inactividad o haber sido reemplazada: pedí una nueva |
+| `403`  | La credencial no tiene el permiso de ese endpoint —el mensaje dice cuál falta—, **o** llamás desde una IP que no está en tu lista (§2) | Pedí una credencial con ese permiso, o avisá la IP nueva. **No regeneres la credencial**: no es eso             |
+| `404`  | Ese pedido no existe, o no es tuyo                                                                                                     | —                                                                                                               |
+| `422`  | Validación o rechazo de dirección                                                                                                      | Ver §12. **No reintentar sin cambiar nada**                                                                     |
+| `429`  | Te pasaste del tope por minuto                                                                                                         | Esperá lo que diga la cabecera **`Retry-After`** (segundos)                                                     |
+| `503`  | **Sólo en `cotizar`**: el servicio de mapas no responde                                                                                | Reintentá en unos segundos. El alta, en cambio, crea el pedido igual: ver §10                                   |
 
 ---
 
@@ -463,10 +474,10 @@ validación:
 
 Se cuentan **por cuenta**, no por IP.
 
-| Qué | Tope |
-|---|---|
+| Qué                   | Tope               |
+| --------------------- | ------------------ |
 | Cotizar y dar de alta | **120 por minuto** |
-| Consultar (§7) | **60 por minuto** |
+| Consultar (§7)        | **60 por minuto**  |
 
 ⚠️ **Son dos baldes separados, y eso es a propósito:** ninguna cantidad de consultas te puede
 dejar sin poder dar de alta un pedido. Podés consultar hasta llenar los 60 y seguir cargando
@@ -543,24 +554,24 @@ prueba que debería fallar primero.
 
 Donde vive cada cosa:
 
-| Qué | Dónde |
-|---|---|
-| Las rutas y sus permisos | `routes/api/cliente-api.php` |
-| Los dos endpoints de escritura y los dos de lectura | `App\Http\Controllers\Api\ClienteApi\V1\PedidoController` |
-| Los campos y su validación | `App\Http\Requests\Api\ClienteApi\V1\*` |
-| La forma del objeto `pedido` | `App\Http\Resources\Api\ClienteApi\V1\PedidoDeLaApi` |
-| Los seis motivos de rechazo | `App\Services\CotizacionDeViaje` |
-| El cálculo del precio | `App\Services\Cotizador` |
-| El área de cobertura | `config/cobertura.php`, leída por `App\Support\Cobertura` |
-| Las dos listas del paquete | `App\Support\Paquete` |
-| Los topes de los montos | `App\Support\Monto` y `Cotizador::garantiaMaxima()` |
-| La credencial: emitir, acotar, rotar | `App\Services\CredencialDeIntegracion` y la pantalla de Usuarios |
-| El vencimiento por inactividad | `config/sanctum.php` y `App\Models\PersonalAccessToken` |
-| Los topes por minuto | `App\Providers\AppServiceProvider::configureRateLimiting()` |
-| El formato de los 401 y 403 | `App\Support\ErroresDeLaApiDeIntegracion` |
-| La idempotencia | La migración `add_referencia_externa_to_pedidos` y el índice `pedidos_referencia_externa_por_cuenta` |
-| La lista de IP: guardar y comparar | `App\Support\IpsPermitidas`, `App\Http\Middleware\VerificarIpDeLaApi`, y el campo en la pantalla de Usuarios |
-| **De dónde se lee la IP** | `App\Support\IpDeQuienLlama` y `config/api.php` |
+| Qué                                                 | Dónde                                                                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Las rutas y sus permisos                            | `routes/api/cliente-api.php`                                                                                 |
+| Los dos endpoints de escritura y los dos de lectura | `App\Http\Controllers\Api\ClienteApi\V1\PedidoController`                                                    |
+| Los campos y su validación                          | `App\Http\Requests\Api\ClienteApi\V1\*`                                                                      |
+| La forma del objeto `pedido`                        | `App\Http\Resources\Api\ClienteApi\V1\PedidoDeLaApi`                                                         |
+| Los seis motivos de rechazo                         | `App\Services\CotizacionDeViaje`                                                                             |
+| El cálculo del precio                               | `App\Services\Cotizador`                                                                                     |
+| El área de cobertura                                | `config/cobertura.php`, leída por `App\Support\Cobertura`                                                    |
+| Las dos listas del paquete                          | `App\Support\Paquete`                                                                                        |
+| Los topes de los montos                             | `App\Support\Monto` y `Cotizador::garantiaMaxima()`                                                          |
+| La credencial: emitir, acotar, rotar                | `App\Services\CredencialDeIntegracion` y la pantalla de Usuarios                                             |
+| El vencimiento por inactividad                      | `config/sanctum.php` y `App\Models\PersonalAccessToken`                                                      |
+| Los topes por minuto                                | `App\Providers\AppServiceProvider::configureRateLimiting()`                                                  |
+| El formato de los 401 y 403                         | `App\Support\ErroresDeLaApiDeIntegracion`                                                                    |
+| La idempotencia                                     | La migración `add_referencia_externa_to_pedidos` y el índice `pedidos_referencia_externa_por_cuenta`         |
+| La lista de IP: guardar y comparar                  | `App\Support\IpsPermitidas`, `App\Http\Middleware\VerificarIpDeLaApi`, y el campo en la pantalla de Usuarios |
+| **De dónde se lee la IP**                           | `App\Support\IpDeQuienLlama` y `config/api.php`                                                              |
 
 ⚠️ **Antes de cargarle una lista de IP a alguien, leer `config/api.php`.** Detrás de
 Cloudflare `$request->ip()` devuelve la IP que el que llama se pone a sí mismo —medido—, así

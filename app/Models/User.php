@@ -42,6 +42,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string|null $bloqueado_mensaje
  * @property int|null $rol_id
  * @property int|null $cliente_asignado_id
+ * @property list<string>|null $ips_api_permitidas
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
@@ -67,6 +68,7 @@ use Laravel\Sanctum\HasApiTokens;
     'bloqueado_mensaje',
     'rol_id',
     'cliente_asignado_id',
+    'ips_api_permitidas',
 ])]
 // ⚠️ `codigo_de_verificacion` está oculto porque viajaba en todo JSON que incluyera
 // un usuario —el pedido que ve el cadete trae a quien lo cargó—, y con ese código se
@@ -99,6 +101,10 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
             'two_factor_confirmed_at' => 'datetime',
             'codigo_de_verificacion' => 'integer',
             'codigo_generado_at' => 'datetime',
+            // La lista de IP desde las que se acepta la credencial de integración. Null es
+            // «desde cualquier lado»; la columna tiene un CHECK que impide el `[]`. Ver
+            // `App\Support\IpsPermitidas`.
+            'ips_api_permitidas' => 'array',
         ];
     }
 

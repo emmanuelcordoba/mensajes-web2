@@ -5,6 +5,7 @@ use App\Models\Pedido;
 use App\Providers\AppServiceProvider;
 use App\Services\CredencialDeIntegracion;
 use App\Support\Cobertura;
+use App\Support\IpsPermitidas;
 use App\Support\Monto;
 use App\Support\Paquete;
 use Illuminate\Support\Facades\Route;
@@ -141,6 +142,13 @@ test('documenta el largo de la referencia y el de la dirección', function () {
         ->toContain('Hasta '.CrearPedidoPorApiRequest::largoMaximoDeDireccion().' caracteres');
 });
 
+test('documenta cuántas IP entran en la lista de una cuenta', function () {
+    // ⚠️ Con la unidad pegada, por lo mismo que los topes: un «20» suelto lo cumple cualquier
+    // cosa. Y el tope importa para el que integra, porque si tiene más salidas que eso la
+    // respuesta es un rango y no una lista.
+    expect(elDocumento())->toContain(IpsPermitidas::MAXIMO.' direcciones');
+});
+
 test('documenta los 180 días de inactividad de la credencial', function () {
     // ⚠️ Es el dato que una integración estacional necesita y que no se deduce de nada: la
     // credencial se muere sola y recuperarla es manual.
@@ -152,7 +160,7 @@ test('documenta los 180 días de inactividad de la credencial', function () {
 
 // ------------------------------------------------- las decisiones, no los detalles
 
-test('dice las cinco cosas que un consumidor no puede adivinar', function (string $tema, string $texto) {
+test('dice las cosas que un consumidor no puede adivinar', function (string $tema, string $texto) {
     /*
     | ⚠️ **Son las que, si faltan, el tercero se entera en producción.** No se comprueba la
     | redacción sino que el tema esté: cada una salió de una tarjeta del lote y de una decisión
@@ -169,7 +177,27 @@ test('dice las cinco cosas que un consumidor no puede adivinar', function (strin
     'la referencia evita el duplicado' => ['idempotencia', 'referencia_externa'],
     // Y un pedido puede aparecer cancelado sin que el tercero lo cancele.
     'el cancelado que no pidió' => ['cancelación ajena', 'sin que vos lo canceles'],
+    /*
+    | ⚠️ **Y que un 403 puede no ser de permisos.** Es la que se agregó con la lista de IP: si
+    | el documento no lo dice, el tercero que recibe un 403 el día que cambia de servidor
+    | regenera la credencial —que es lo que un 403 de permisos sugiere—, y así se queda sin la
+    | que tenía y sigue sin entrar.
+    */
+    'el 403 que no es de permisos' => ['IP no autorizada', 'una IP que no está en tu lista'],
+    'y que ese 403 no se arregla regenerando' => ['no regenerar', 'No regeneres la credencial'],
 ]);
+
+test('y avisa que la lista de IP no sirve si las salidas rotan', function () {
+    /*
+    | ⚠️ Es la mitad de la decisión que el consumidor tiene que tomar, y la que no se le puede
+    | preguntar desde acá: si su proveedor rota las IP de salida, pedir el control es
+    | garantizarse un corte en el próximo despliegue. Decirle sólo que el control existe sería
+    | venderle un problema.
+    */
+    expect(elDocumento())
+        ->toContain('no pidas esto')
+        ->toContain('CIDR');
+});
 
 test('y avisa que el alta puede tardar quince segundos', function () {
     // ⚠️ Es la causa del duplicado: tres llamadas al mapa con su espera cada una. Sin este

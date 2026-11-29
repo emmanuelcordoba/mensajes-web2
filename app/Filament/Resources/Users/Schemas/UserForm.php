@@ -6,6 +6,8 @@ use App\Models\Cliente;
 use App\Models\MotivoBloqueo;
 use App\Models\Rol;
 use App\Models\User;
+use App\Support\IpsPermitidas;
+use Closure;
 use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
@@ -141,6 +143,57 @@ class UserForm
                             ->helperText(fn (Get $get): string => self::esIntegracion($get('rol_id'))
                                 ? 'Los pedidos que este tercero cargue por la API se le imputan a este cliente.'
                                 : 'Los pedidos que esta cuenta puede ver son los de este comercio.'),
+                    ]),
+
+                /*
+                | ⚠️ **Sólo para una cuenta de integración**, porque sólo ahí significa algo:
+                | el control está en el middleware de `api/clientesapi/*` y no mira a nadie
+                | más. Un campo visible en todas las cuentas prometería un control que no
+                | existe para las otras.
+                */
+                Section::make('Desde dónde puede llamar a la API')
+                    ->visible(fn (Get $get): bool => self::esIntegracion($get('rol_id')))
+                    ->components([
+                        Textarea::make('ips_api_permitidas')
+                            ->label('IP autorizadas')
+                            ->rows(4)
+                            // ⚠️ La columna es un arreglo y el campo es texto, así que la
+                            // conversión va en los dos sentidos y en un solo lugar: ver
+                            // `IpsPermitidas`. `null` al deshidratar es «sin lista», que es
+                            // lo que el CHECK de la columna exige.
+                            ->formatStateUsing(fn (mixed $state): ?string => IpsPermitidas::comoTexto(
+                                is_array($state) ? array_values(array_map(strval(...), $state)) : null,
+                            ))
+                            ->dehydrateStateUsing(fn (?string $state): ?array => IpsPermitidas::normalizar($state))
+                            ->helperText('Una por línea. Vacío significa que se acepta desde cualquier lado, '
+                                .'que es como viene. Se puede poner un rango: 181.10.20.0/24.')
+                            /*
+                            | ⚠️ **Se valida línea por línea y con mensaje propio.** No hay
+                            | regla `ip` que acepte CIDR, y aceptar una línea que la
+                            | comparación no entiende es cargar una lista que parece puesta y
+                            | no autoriza a nadie: la cuenta queda afuera de su propia API.
+                            */
+                            ->rule(function (): Closure {
+                                return function (string $atributo, mixed $valor, Closure $falla): void {
+                                    $lineas = IpsPermitidas::normalizar(is_string($valor) ? $valor : null) ?? [];
+
+                                    if (count($lineas) > IpsPermitidas::MAXIMO) {
+                                        $falla('Entran hasta '.IpsPermitidas::MAXIMO.' direcciones. '
+                                            .'Si hacen falta más, conviene un rango.');
+
+                                        return;
+                                    }
+
+                                    foreach ($lineas as $linea) {
+                                        if (! IpsPermitidas::esValida($linea)) {
+                                            $falla('«'.$linea.'» no es una IP ni un rango: se espera '
+                                                .'181.10.20.30 o 181.10.20.0/24.');
+
+                                            return;
+                                        }
+                                    }
+                                };
+                            }),
                     ]),
 
                 Section::make('Bloqueo')

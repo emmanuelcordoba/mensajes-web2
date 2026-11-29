@@ -37,9 +37,16 @@ use Illuminate\Support\Facades\Route;
 |
 | ⚠️ **El precio nunca se recibe.** Las dos rutas lo calculan en el servidor. Ver
 | `PedidoController` y `CotizacionDeViaje`.
+|
+| ⚠️ **Y un tercer filtro, `ip`, que mira de DÓNDE llega.** Si la cuenta tiene cargada una
+| lista de IP, su credencial sólo se acepta desde ahí; sin lista —que es como nacen todas—
+| pasa igual que antes. Va último de los tres a propósito: la lista es de la cuenta, así que
+| antes de `auth:sanctum` no habría nada que mirar. Ver `VerificarIpDeLaApi`, y
+| `IpDeQuienLlama` para el detalle incómodo de que `$request->ip()` no sirve detrás de
+| Cloudflare.
 */
 
-Route::prefix('clientesapi')->middleware(['auth:sanctum', 'rol:cliente_api'])->group(function (): void {
+Route::prefix('clientesapi')->middleware(['auth:sanctum', 'rol:cliente_api', 'ip'])->group(function (): void {
     Route::post('pedidos/cotizar', [PedidoController::class, 'cotizar'])
         ->middleware('permisos:'.CredencialDeIntegracion::COTIZAR)
         ->name('api.cliente-api.v1.pedidos.cotizar');

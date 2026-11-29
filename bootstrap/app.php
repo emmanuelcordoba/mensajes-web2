@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\VerificarIpDeLaApi;
 use App\Http\Middleware\VerificarRol;
 use App\Models\User;
 use App\Support\ErroresDeLaApiDeIntegracion;
@@ -82,9 +83,17 @@ return Application::configure(basePath: dirname(__DIR__))
         | el parámetro `pedidos:crear`. Hay una prueba que lo fija, porque es la clase de
         | cosa que al leerla parece un error.
         */
+        /*
+        | Y el tercero, que mira de DÓNDE llega.
+        |
+        | `ip` no toma parámetros porque la lista no vive en la ruta: es de la cuenta, y una
+        | cuenta sin lista pasa igual que antes. Va después de `auth:sanctum` en el grupo,
+        | que es lo que lo hace tener algo que mirar. Ver `VerificarIpDeLaApi`.
+        */
         $middleware->alias([
             'rol' => VerificarRol::class,
             'permisos' => CheckAbilities::class,
+            'ip' => VerificarIpDeLaApi::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

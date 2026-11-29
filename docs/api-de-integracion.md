@@ -62,6 +62,26 @@ Authorization: Bearer 123|abcdef...
 | `pedidos:crear` | Dar de alta un pedido |
 | `pedidos:leer` | Consultar el estado de tus pedidos |
 
+### Desde qué IP se acepta tu credencial
+
+Por omisión, **desde cualquiera**: si no pediste nada, no hay nada que hacer acá.
+
+Pero la credencial es un token de vida larga, así que podés pedirle a la cadetería que la
+acepte **sólo desde las IP de salida de tu sistema**. Es la forma más barata de que un token
+filtrado no sirva: desde otro lugar no entra.
+
+- Se cargan hasta **20 direcciones** por cuenta, y se puede dar un **rango CIDR**
+  (`181.10.20.0/24`) en lugar de enumerarlas.
+- Una petición desde una IP que no está en la lista recibe **403**, y el mensaje te dice
+  **cuál es tu IP** para que puedas compararla con la que entregaste.
+- ⚠️ **Es un 403 y no un 401, y la diferencia importa:** tu credencial está bien. No la
+  regeneres —no arregla nada y encima anula la que tenés—; avisale a la cadetería la IP nueva.
+
+⚠️ **Si tu sistema sale desde IP que cambian** —muchos proveedores en la nube rotan las
+salidas— **no pidas esto.** La lista sería o inmanejable o un rango tan ancho que no acota
+nada, y el primer despliegue que te mueva de salida te corta la integración. En ese caso lo
+que corresponde es dejar la lista vacía y cuidar la credencial.
+
 ---
 
 ## 3. El área de cobertura
@@ -431,7 +451,7 @@ validación:
 |---|---|---|
 | `200` | Todo bien. También el reenvío idempotente de §8 | — |
 | `401` | Falta la credencial, o no es válida | Revisá la cabecera. Si funcionaba, puede haber vencido por inactividad o haber sido reemplazada: pedí una nueva |
-| `403` | La credencial no tiene el permiso de ese endpoint. El mensaje dice cuál falta | Pedí una credencial con ese permiso |
+| `403` | La credencial no tiene el permiso de ese endpoint —el mensaje dice cuál falta—, **o** llamás desde una IP que no está en tu lista (§2) | Pedí una credencial con ese permiso, o avisá la IP nueva. **No regeneres la credencial**: no es eso |
 | `404` | Ese pedido no existe, o no es tuyo | — |
 | `422` | Validación o rechazo de dirección | Ver §12. **No reintentar sin cambiar nada** |
 | `429` | Te pasaste del tope por minuto | Esperá lo que diga la cabecera **`Retry-After`** (segundos) |
@@ -510,6 +530,8 @@ curl https://<dominio>/api/clientesapi/pedidos/referencia/ORD-7781 \
       reintento manda la misma `referencia_externa`.
 - [ ] Si tu integración puede estar más de 180 días sin llamar, sabés que la credencial muere
       por inactividad.
+- [ ] Decidiste si querés lista de IP (§2). Si la pediste, tus IP de salida son fijas y sabés
+      que un cambio de servidor hay que avisarlo **antes**.
 
 ---
 
@@ -537,6 +559,14 @@ Donde vive cada cosa:
 | Los topes por minuto | `App\Providers\AppServiceProvider::configureRateLimiting()` |
 | El formato de los 401 y 403 | `App\Support\ErroresDeLaApiDeIntegracion` |
 | La idempotencia | La migración `add_referencia_externa_to_pedidos` y el índice `pedidos_referencia_externa_por_cuenta` |
+| La lista de IP: guardar y comparar | `App\Support\IpsPermitidas`, `App\Http\Middleware\VerificarIpDeLaApi`, y el campo en la pantalla de Usuarios |
+| **De dónde se lee la IP** | `App\Support\IpDeQuienLlama` y `config/api.php` |
+
+⚠️ **Antes de cargarle una lista de IP a alguien, leer `config/api.php`.** Detrás de
+Cloudflare `$request->ip()` devuelve la IP que el que llama se pone a sí mismo —medido—, así
+que el control no lo usa; usa la cadena contada desde la derecha, y cuántas entradas sobran a
+la derecha es un dato de la infraestructura que hay que medir una vez en producción. Mientras
+esté mal, el control no deja pasar a nadie: la receta de cómo se mide está en ese archivo.
 
 ⚠️ **Lo que este documento NO dice, y es a propósito:** cuántos pedidos tiene la cadetería, qué
 estados internos existen más allá de los que puede ver un consumidor, ni nada de la app de

@@ -17,6 +17,7 @@
         "laravel/chisel": "^0.1.0",
         "laravel/fortify": "^1.37.2",
         "laravel/framework": "^13.17",
+        "laravel/nightwatch": "*",
         "laravel/sanctum": "^4.0",
         "laravel/telescope": "^5.28",
         "laravel/tinker": "^3.0",

@@ -79,11 +79,11 @@ class AbrirCicloRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'fecha_inicio' => 'fecha de inicio',
-            'fecha_vencimiento' => 'fecha de vencimiento',
-            'monto_semanal' => 'cuota semanal',
-            'monto_pagado_efectivo' => 'pagado en efectivo',
-            'monto_pagado_tickets' => 'pagado en tickets',
+            'fecha_inicio' => 'la fecha de inicio',
+            'fecha_vencimiento' => 'la fecha de vencimiento',
+            'monto_semanal' => 'la cuota semanal',
+            'monto_pagado_efectivo' => 'el pagado en efectivo',
+            'monto_pagado_tickets' => 'el pagado en tickets',
         ];
     }
 }

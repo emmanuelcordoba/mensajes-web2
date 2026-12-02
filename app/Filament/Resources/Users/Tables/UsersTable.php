@@ -58,6 +58,21 @@ class UsersTable
                     ->placeholder('—')
                     ->toggleable(),
 
+                /*
+                | Si la cuenta nunca eligió su contraseña, y por lo tanto no puede entrar.
+                |
+                | ⚠️ Es una columna sobre `password`, que está en el `#[Hidden]` del
+                | modelo, pero no muestra el hash: lo que sale es un sí o un no. El listado
+                | lo necesita porque desde acá no se notaría la diferencia entre una cuenta
+                | que funciona y una que está esperando un correo. El reenvío está en la
+                | pantalla de la cuenta, en `EditUser`.
+                */
+                TextColumn::make('password')
+                    ->label('Contraseña')
+                    ->badge()
+                    ->state(fn (User $cuenta): string => $cuenta->esperaContrasena() ? 'Sin elegir' : 'Puesta')
+                    ->color(fn (User $cuenta): string => $cuenta->esperaContrasena() ? 'warning' : 'gray'),
+
                 TextColumn::make('motivoBloqueo.descripcion')
                     ->label('Bloqueo')
                     ->badge()

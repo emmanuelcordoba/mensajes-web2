@@ -7,6 +7,7 @@ use App\Http\Requests\Panel\GuardarUsuarioRequest;
 use App\Models\Cliente;
 use App\Models\Rol;
 use App\Models\User;
+use App\Support\InvitacionDeCuenta;
 use App\Support\NumeroBuscado;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -49,6 +50,9 @@ class UserController extends Controller
                 'color' => $usuario->color,
                 'rol' => $usuario->rol?->display_rol,
                 'comercio' => $usuario->clienteAsignado?->nombre_mostrado,
+                // Si todavía no eligió su contraseña, y por lo tanto no puede entrar. El
+                // listado lo muestra para que no haya que abrir la cuenta para saberlo.
+                'espera_contrasena' => $usuario->esperaContrasena(),
                 // La misma pregunta que hace el controlador antes de escribir.
                 'puede_editarse' => request()->user()?->can('update', $usuario) ?? false,
                 'puede_borrarse' => request()->user()?->can('delete', $usuario) ?? false,
@@ -65,6 +69,10 @@ class UserController extends Controller
 
         return Inertia::render('users/create', [
             'roles' => $this->roles(),
+            // El formulario avisa que la contraseña se elige por correo y dice en cuántas
+            // horas vence el enlace. El plazo viaja desde la constante para que el texto
+            // no quede diciendo uno que ya no es.
+            'horas_del_enlace' => InvitacionDeCuenta::VIGENCIA_EN_HORAS,
         ]);
     }
 
@@ -75,8 +83,20 @@ class UserController extends Controller
         $usuario = new User;
         $this->guardar($usuario, $request);
 
+        /*
+        | La cuenta nace sin contraseña y el correo es lo que la completa: quien la va a
+        | usar elige la suya desde el enlace. Ver App\Support\InvitacionDeCuenta.
+        |
+        | ⚠️ El aviso va a la cola, así que esto no espera al servidor de correo ni falla
+        | si está caído: la cuenta queda creada igual y el envío se reintenta. El precio es
+        | que hace falta el worker corriendo para que el correo salga, y que acá no se
+        | puede saber si llegó. De ahí el «Le mandamos»: el reenvío está en la pantalla de
+        | la cuenta.
+        */
+        InvitacionDeCuenta::enviar($usuario);
+
         return to_route('panel.users.index')
-            ->with('success', 'Cuenta creada.');
+            ->with('success', 'Cuenta creada. Le mandamos un correo a '.$usuario->email.' para que elija su contraseña.');
     }
 
     public function edit(User $user): Response
@@ -94,6 +114,8 @@ class UserController extends Controller
                 'rol_id' => $user->rol_id,
                 'cliente_asignado_id' => $user->cliente_asignado_id,
                 'comercio' => $user->clienteAsignado?->nombre_mostrado,
+                // Para ofrecer el reenvío del correo sólo cuando sirve de algo.
+                'espera_contrasena' => $user->esperaContrasena(),
             ],
         ]);
     }
@@ -106,6 +128,37 @@ class UserController extends Controller
 
         return to_route('panel.users.index')
             ->with('success', 'Cuenta actualizada.');
+    }
+
+    /**
+     * Vuelve a mandar el correo con el que la cuenta elige su contraseña.
+     *
+     * Hace falta porque el enlace vence —48 horas— y porque un correo se pierde. Pide lo
+     * mismo que editar la cuenta: quien no puede tocarla tampoco puede mandarle un enlace
+     * para entrar a ella.
+     *
+     * ⚠️ Sólo si la cuenta sigue sin contraseña. Una vez que la tiene, este enlace no
+     * abriría nada —el controlador de la invitación lo rechaza—, así que ofrecerlo sería
+     * mandar un correo que no sirve. Quien ya tiene contraseña y la perdió usa «olvidé mi
+     * contraseña», que es un circuito distinto y con otra vigencia.
+     */
+    public function reenviarInvitacion(User $user): RedirectResponse
+    {
+        $this->authorize('update', $user);
+
+        abort_unless(
+            $user->esperaContrasena(),
+            403,
+            'Esa cuenta ya tiene contraseña. Para cambiarla, que use «Olvidé mi contraseña».',
+        );
+
+        InvitacionDeCuenta::enviar($user);
+
+        return back()->with(
+            'success',
+            'Le reenviamos el correo a '.$user->email.'. El enlace vence en '
+                .InvitacionDeCuenta::VIGENCIA_EN_HORAS.' horas.',
+        );
     }
 
     public function destroy(User $user): RedirectResponse
@@ -144,8 +197,16 @@ class UserController extends Controller
             ? $request->integer('cliente_asignado_id')
             : null;
 
-        // En blanco significa «no la toques». El cast `hashed` del modelo la encripta.
-        if ($request->filled('password')) {
+        /*
+        | Sólo al editar, y sólo si viene algo: en blanco significa «no la toques». El cast
+        | `hashed` del modelo la encripta.
+        |
+        | ⚠️ Al crear NO se escribe ninguna: la elige quien va a usar la cuenta, desde el
+        | enlace del correo. El validador además la prohíbe en ese camino —ver
+        | GuardarUsuarioRequest—, así que esto no puede escribirla aunque alguien agregue
+        | el campo al cuerpo del POST. Son dos puertas para lo mismo a propósito.
+        */
+        if ($usuario->exists && $request->filled('password')) {
             $usuario->password = $request->string('password')->value();
         }
 

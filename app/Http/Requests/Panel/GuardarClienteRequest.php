@@ -68,7 +68,7 @@ class GuardarClienteRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'nombre_empleado' => 'nombre del empleado',
+            'nombre_empleado' => 'el nombre del empleado',
         ];
     }
 }

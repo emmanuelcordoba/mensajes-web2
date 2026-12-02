@@ -3,6 +3,8 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Notifications\RecuperarContrasena;
+use App\Support\InvitacionDeCuenta;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
@@ -29,7 +31,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string $name
  * @property string $email
  * @property Carbon|null $email_verified_at
- * @property string $password
+ * @property string|null $password
  * @property string|null $two_factor_secret
  * @property string|null $two_factor_recovery_codes
  * @property Carbon|null $two_factor_confirmed_at
@@ -118,6 +120,37 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
         return Attribute::make(
             set: fn (string $value): string => mb_strtolower(trim($value)),
         );
+    }
+
+    /**
+     * El correo de «olvidé mi contraseña», en castellano.
+     *
+     * El de Laravel arma sus frases con `Lang::get()` sobre el texto inglés. Ver
+     * `App\Notifications\RecuperarContrasena`, que explica por qué se reemplaza en lugar
+     * de traducirse.
+     */
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new RecuperarContrasena($token));
+    }
+
+    /**
+     * Si la cuenta todavía no tiene contraseña.
+     *
+     * Es el estado en el que nace una cuenta del panel: quien la crea no elige la
+     * contraseña de otra persona, el sistema manda un correo y la escribe quien la va a
+     * usar. Ver `App\Support\InvitacionDeCuenta`.
+     *
+     * ⚠️ Una cuenta así NO puede entrar con contraseña, y no por una regla que haya que
+     * acordarse de poner: `users.password` es nullable y `Hash::check()` contra null o
+     * cadena vacía devuelve false sin comparar nada. El segundo factor tampoco la deja
+     * entrar, porque se pide después de la contraseña. Una passkey SÍ entraría sin
+     * contraseña —para eso están—, pero registrar una exige estar dentro, así que una
+     * cuenta recién creada no tiene ninguna.
+     */
+    public function esperaContrasena(): bool
+    {
+        return InvitacionDeCuenta::esperando($this);
     }
 
     /** @return BelongsTo<Rol, $this> */

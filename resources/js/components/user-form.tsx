@@ -10,9 +10,13 @@ import { Label } from '@/components/ui/label';
 /*
 | El formulario de una cuenta del panel, compartido por el alta y la edición.
 |
-| Uno solo para los dos porque las diferencias son dos —la contraseña es obligatoria sólo
-| al crear, y al editar vienen valores— y tenerlas juntas es lo que hace que no se
-| separen. El servidor valida lo mismo en los dos caminos: ver GuardarUsuarioRequest.
+| Uno solo para los dos porque las diferencias son dos —al crear no hay contraseña, y al
+| editar vienen valores— y tenerlas juntas es lo que hace que no se separen. El servidor
+| valida lo mismo en los dos caminos: ver GuardarUsuarioRequest.
+|
+| ⚠️ Al crear no se pide contraseña: la cuenta nace sin ninguna y la elige quien la va a
+| usar, desde un enlace que le llega por correo. Eso además confirma que la casilla
+| existe. Ver App\Support\InvitacionDeCuenta.
 */
 
 export type RolDisponible = {
@@ -31,6 +35,8 @@ export type CuentaEditable = {
     rol_id: number | null;
     cliente_asignado_id: number | null;
     comercio: string | null;
+    /** Si todavía no eligió su contraseña, y por lo tanto no puede entrar. */
+    espera_contrasena: boolean;
 };
 
 type Comercio = { id: number; nombre: string };
@@ -40,165 +46,238 @@ export default function UserForm({
     usuario,
     action,
     method,
+    horasDelEnlace,
 }: {
     roles: RolDisponible[];
     usuario?: CuentaEditable;
     action: string;
     method: 'post' | 'patch';
+    /** Cuánto vive el enlace del correo. Lo manda el servidor; sólo se usa en el alta. */
+    horasDelEnlace?: number;
 }) {
     const [rolId, setRolId] = useState<number | null>(usuario?.rol_id ?? null);
 
     const esComercio = roles.some((rol) => rol.id === rolId && rol.es_comercio);
 
     return (
-        <Form
-            action={action}
-            method={method}
-            options={{ preserveScroll: true }}
-            className="space-y-6"
-        >
-            {({ processing, errors }) => (
-                <>
-                    <Card className="space-y-4 p-6">
-                        <div className="grid gap-2">
-                            <Label htmlFor="name">Nombre</Label>
-                            <Input
-                                id="name"
-                                name="name"
-                                defaultValue={usuario?.name}
-                                required
-                                autoComplete="name"
-                            />
-                            <InputError message={errors.name} />
-                        </div>
-
-                        <div className="grid gap-2">
-                            <Label htmlFor="email">Email</Label>
-                            <Input
-                                id="email"
-                                name="email"
-                                type="email"
-                                defaultValue={usuario?.email}
-                                required
-                                autoComplete="off"
-                            />
-                            <InputError message={errors.email} />
-                        </div>
-
-                        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-6">
+            <Form
+                action={action}
+                method={method}
+                options={{ preserveScroll: true }}
+                className="space-y-6"
+            >
+                {({ processing, errors }) => (
+                    <>
+                        <Card className="space-y-4 p-6">
                             <div className="grid gap-2">
-                                <Label htmlFor="password">Contraseña</Label>
+                                <Label htmlFor="name">Nombre</Label>
                                 <Input
-                                    id="password"
-                                    name="password"
-                                    type="password"
-                                    required={usuario === undefined}
-                                    autoComplete="new-password"
+                                    id="name"
+                                    name="name"
+                                    defaultValue={usuario?.name}
+                                    required
+                                    autoComplete="name"
                                 />
-                                {usuario !== undefined && (
-                                    <p className="text-muted-foreground text-xs">
-                                        Dejala en blanco para no cambiarla.
-                                    </p>
-                                )}
-                                <InputError message={errors.password} />
+                                <InputError message={errors.name} />
                             </div>
 
                             <div className="grid gap-2">
-                                <Label htmlFor="password_confirmation">
-                                    Repetir contraseña
-                                </Label>
+                                <Label htmlFor="email">Email</Label>
                                 <Input
-                                    id="password_confirmation"
-                                    name="password_confirmation"
-                                    type="password"
-                                    required={usuario === undefined}
-                                    autoComplete="new-password"
+                                    id="email"
+                                    name="email"
+                                    type="email"
+                                    defaultValue={usuario?.email}
+                                    required
+                                    autoComplete="off"
                                 />
+                                <InputError message={errors.email} />
                             </div>
-                        </div>
-                    </Card>
 
-                    <Card className="space-y-4 p-6">
-                        <div className="grid gap-2">
-                            <Label htmlFor="rol_id">Rol</Label>
-                            <select
-                                id="rol_id"
-                                name="rol_id"
-                                required
-                                value={rolId ?? ''}
-                                onChange={(e) =>
-                                    setRolId(
-                                        e.target.value === ''
-                                            ? null
-                                            : Number(e.target.value),
-                                    )
-                                }
-                                className="border-input bg-background h-9 rounded-md border px-3 text-sm"
-                            >
-                                <option value="">Elegí un rol</option>
-                                {roles.map((rol) => (
-                                    <option key={rol.id} value={rol.id}>
-                                        {rol.nombre}
-                                    </option>
-                                ))}
-                            </select>
-                            {/* ⚠️ El rol de administrador sólo aparece acá si quien mira
+                            {/*
+                                Al crear NO hay campos de contraseña: la elige quien va a
+                                usar la cuenta, desde un enlace que le llega por correo. El
+                                servidor además la prohíbe en ese camino, así que agregar
+                                los campos acá devolvería un error de validación y no una
+                                contraseña puesta.
+
+                                Las horas vienen del servidor —de la constante de
+                                InvitacionDeCuenta— y no escritas acá, para que el texto no
+                                quede diciendo un plazo que ya no es.
+                            */}
+                            {usuario === undefined ? (
+                                <p className="text-muted-foreground text-sm">
+                                    No hace falta una contraseña. Al guardar le
+                                    mandamos un correo a esa dirección con un
+                                    enlace para que elija la suya, y así queda
+                                    confirmado que la casilla existe. El enlace
+                                    vence en {horasDelEnlace} horas y se puede
+                                    reenviar.
+                                </p>
+                            ) : (
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="password">
+                                            Contraseña
+                                        </Label>
+                                        <Input
+                                            id="password"
+                                            name="password"
+                                            type="password"
+                                            autoComplete="new-password"
+                                        />
+                                        <p className="text-muted-foreground text-xs">
+                                            Dejala en blanco para no cambiarla.
+                                            Sólo para cuando alguien perdió el
+                                            acceso y no puede recibir el correo.
+                                        </p>
+                                        <InputError message={errors.password} />
+                                    </div>
+
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="password_confirmation">
+                                            Repetir contraseña
+                                        </Label>
+                                        <Input
+                                            id="password_confirmation"
+                                            name="password_confirmation"
+                                            type="password"
+                                            autoComplete="new-password"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                        </Card>
+
+                        <Card className="space-y-4 p-6">
+                            <div className="grid gap-2">
+                                <Label htmlFor="rol_id">Rol</Label>
+                                <select
+                                    id="rol_id"
+                                    name="rol_id"
+                                    required
+                                    value={rolId ?? ''}
+                                    onChange={(e) =>
+                                        setRolId(
+                                            e.target.value === ''
+                                                ? null
+                                                : Number(e.target.value),
+                                        )
+                                    }
+                                    className="border-input bg-background h-9 rounded-md border px-3 text-sm"
+                                >
+                                    <option value="">Elegí un rol</option>
+                                    {roles.map((rol) => (
+                                        <option key={rol.id} value={rol.id}>
+                                            {rol.nombre}
+                                        </option>
+                                    ))}
+                                </select>
+                                {/* ⚠️ El rol de administrador sólo aparece acá si quien mira
                                 puede nombrarlo. El validador lo rechaza igual —SEC-4—,
                                 pero ofrecer algo que después se niega es el botón que
                                 siempre falla. */}
-                            <InputError message={errors.rol_id} />
-                        </div>
-
-                        {esComercio && (
-                            <ElegirComercio
-                                nombreInicial={usuario?.comercio ?? null}
-                                idInicial={usuario?.cliente_asignado_id ?? null}
-                                error={errors.cliente_asignado_id}
-                            />
-                        )}
-                    </Card>
-
-                    <Card className="space-y-4 p-6">
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="grid gap-2">
-                                <Label htmlFor="iniciales">Iniciales</Label>
-                                <Input
-                                    id="iniciales"
-                                    name="iniciales"
-                                    maxLength={2}
-                                    defaultValue={usuario?.iniciales ?? ''}
-                                />
-                                <p className="text-muted-foreground text-xs">
-                                    Dos letras, para el avatar.
-                                </p>
-                                <InputError message={errors.iniciales} />
+                                <InputError message={errors.rol_id} />
                             </div>
 
-                            <div className="grid gap-2">
-                                <Label htmlFor="color">Color</Label>
-                                <Input
-                                    id="color"
-                                    name="color"
-                                    type="color"
-                                    className="h-9 w-20 p-1"
-                                    defaultValue={usuario?.color ?? '#64748b'}
+                            {esComercio && (
+                                <ElegirComercio
+                                    nombreInicial={usuario?.comercio ?? null}
+                                    idInicial={
+                                        usuario?.cliente_asignado_id ?? null
+                                    }
+                                    error={errors.cliente_asignado_id}
                                 />
-                                <InputError message={errors.color} />
-                            </div>
-                        </div>
-                    </Card>
+                            )}
+                        </Card>
 
-                    <div className="flex items-center gap-3">
-                        <Button type="submit" disabled={processing}>
-                            Guardar
-                        </Button>
-                        <Button asChild variant="ghost">
-                            <Link href="/panel/users">Cancelar</Link>
-                        </Button>
-                    </div>
-                </>
+                        <Card className="space-y-4 p-6">
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <div className="grid gap-2">
+                                    <Label htmlFor="iniciales">Iniciales</Label>
+                                    <Input
+                                        id="iniciales"
+                                        name="iniciales"
+                                        maxLength={2}
+                                        defaultValue={usuario?.iniciales ?? ''}
+                                    />
+                                    <p className="text-muted-foreground text-xs">
+                                        Dos letras, para el avatar.
+                                    </p>
+                                    <InputError message={errors.iniciales} />
+                                </div>
+
+                                <div className="grid gap-2">
+                                    <Label htmlFor="color">Color</Label>
+                                    <Input
+                                        id="color"
+                                        name="color"
+                                        type="color"
+                                        className="h-9 w-20 p-1"
+                                        defaultValue={
+                                            usuario?.color ?? '#64748b'
+                                        }
+                                    />
+                                    <InputError message={errors.color} />
+                                </div>
+                            </div>
+                        </Card>
+
+                        <div className="flex items-center gap-3">
+                            <Button type="submit" disabled={processing}>
+                                Guardar
+                            </Button>
+                            <Button asChild variant="ghost">
+                                <Link href="/panel/users">Cancelar</Link>
+                            </Button>
+                        </div>
+                    </>
+                )}
+            </Form>
+
+            {/*
+                El reenvío va FUERA del formulario de arriba: es su propio POST, y un
+                formulario dentro de otro no es HTML válido.
+            */}
+            {usuario?.espera_contrasena === true && (
+                <ReenviarInvitacion id={usuario.id} email={usuario.email} />
             )}
-        </Form>
+        </div>
+    );
+}
+
+/**
+ * El aviso de que la cuenta todavía no eligió su contraseña, con el botón para reenviarle
+ * el correo.
+ *
+ * Aparece sólo mientras la cuenta no tiene contraseña, que es lo único que el enlace del
+ * correo puede resolver. Una vez que la tiene, el camino es «Olvidé mi contraseña»: lo
+ * decide el servidor igual, esto es para no ofrecer un botón que después se niega.
+ */
+function ReenviarInvitacion({ id, email }: { id: number; email: string }) {
+    return (
+        <Card className="space-y-3 p-6">
+            <p className="text-sm font-medium">
+                Esta cuenta todavía no eligió su contraseña, así que no puede
+                entrar.
+            </p>
+            <p className="text-muted-foreground text-sm">
+                Le mandamos un correo a {email} con el enlace para elegirla. Si
+                se le venció o no le llegó, reenviálo.
+            </p>
+            <Form action={`/panel/users/${id}/invitacion`} method="post">
+                {({ processing }) => (
+                    <Button
+                        type="submit"
+                        variant="outline"
+                        disabled={processing}
+                    >
+                        Reenviar el correo
+                    </Button>
+                )}
+            </Form>
+        </Card>
     );
 }
 

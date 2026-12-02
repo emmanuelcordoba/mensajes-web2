@@ -60,9 +60,9 @@ class RegistrarPagoRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'fecha_vencimiento' => 'fecha de vencimiento',
-            'monto_efectivo' => 'efectivo',
-            'monto_tickets' => 'tickets',
+            'fecha_vencimiento' => 'la fecha de vencimiento',
+            'monto_efectivo' => 'el efectivo',
+            'monto_tickets' => 'los tickets',
         ];
     }
 }

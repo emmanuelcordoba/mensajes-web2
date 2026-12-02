@@ -3,7 +3,10 @@
 use App\Models\Cliente;
 use App\Models\Rol;
 use App\Models\User;
+use App\Notifications\InvitacionParaElegirContrasena;
+use App\Support\InvitacionDeCuenta;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 
 /*
 | La pantalla de Usuarios de /panel.
@@ -70,8 +73,6 @@ test('an employee cannot name an administrator', function () {
         ->post('/panel/users', [
             'name' => 'Intruso',
             'email' => 'intruso@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRolDelPanel(Rol::ADMIN),
         ])
         ->assertSessionHasErrors('rol_id');
@@ -116,14 +117,14 @@ test('the form offers the admin role only to whoever could assign it', function 
         });
 });
 
-test('a new account is stored with the password hashed and the email normalised', function () {
+test('a new account is stored without a password, and gets the email to choose one', function () {
+    Notification::fake();
+
     $this->actingAs(usuarioCon(Rol::ADMIN))
         ->post('/panel/users', [
             'name' => 'Paula',
             // Con mayúsculas y espacios a propósito.
             'email' => '  Paula@Mensajes.Test  ',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRolDelPanel(Rol::EMPLEADO),
         ])
         ->assertRedirect('/panel/users');
@@ -131,7 +132,207 @@ test('a new account is stored with the password hashed and the email normalised'
     $creada = User::query()->where('name', 'Paula')->sole();
 
     expect($creada->email)->toBe('paula@mensajes.test')
-        ->and(Hash::check('una-contrasena-larga', $creada->password))->toBeTrue();
+        // ⚠️ Nace SIN contraseña: la elige quien la va a usar, desde el enlace del
+        // correo. Y una cuenta así no puede entrar, lo que el test de abajo comprueba.
+        ->and($creada->password)->toBeNull()
+        ->and($creada->esperaContrasena())->toBeTrue();
+
+    Notification::assertSentTo($creada, InvitacionParaElegirContrasena::class);
+});
+
+test('an account without a password cannot log in', function () {
+    // El otro lado de lo de arriba: que no haya contraseña no es sólo que falte un dato.
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+    $cuenta->forceFill(['password' => null])->save();
+
+    $this->post('/login', [
+        'email' => $cuenta->email,
+        // Lo que escribiría alguien probando: la cadena vacía, que es lo que «no tiene
+        // contraseña» parece desde afuera.
+        'password' => '',
+    ])->assertSessionHasErrors('password');
+
+    expect(auth()->check())->toBeFalse();
+});
+
+test('the panel cannot choose the password of a new account even by adding the field', function () {
+    /*
+    | ⚠️ El formulario ya no muestra los campos, pero eso no es una regla: un POST a mano
+    | los puede traer igual. El validador los PROHÍBE en el alta, así que el intento
+    | termina en un error y no en una cuenta con una contraseña que eligió otra persona.
+    | Es la misma forma de SEC-4: una regla que no está no es una regla que prohíbe.
+    */
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->post('/panel/users', [
+            'name' => 'Paula',
+            'email' => 'paula@mensajes.test',
+            'rol_id' => idDelRolDelPanel(Rol::EMPLEADO),
+            'password' => 'la-que-le-elijo-yo',
+            'password_confirmation' => 'la-que-le-elijo-yo',
+        ])
+        ->assertSessionHasErrors('password');
+
+    expect(User::query()->where('email', 'paula@mensajes.test')->exists())->toBeFalse();
+});
+
+test('the link from the email sets the password, verifies the mailbox, and then stops working', function () {
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+    $cuenta->forceFill(['password' => null, 'email_verified_at' => null])->save();
+
+    $enlace = InvitacionDeCuenta::url($cuenta);
+
+    $this->get($enlace)
+        ->assertSuccessful()
+        ->assertInertia(fn ($pagina) => $pagina->component('auth/elegir-contrasena'));
+
+    $this->post($enlace, [
+        'password' => 'ocho-y-algo',
+        'password_confirmation' => 'ocho-y-algo',
+    ])->assertRedirect('/login');
+
+    $cuenta->refresh();
+
+    expect(Hash::check('ocho-y-algo', $cuenta->password))->toBeTrue()
+        // ⚠️ Y el correo queda verificado acá: para llegar hubo que abrir un enlace que
+        // salió a esa casilla. Es la mitad del sentido de dar de alta así.
+        ->and($cuenta->email_verified_at)->not->toBeNull();
+
+    // Y el enlace es de un solo uso, sin guardar nada: lo corta que ya haya contraseña.
+    $this->get($enlace)->assertForbidden();
+    $this->post($enlace, [
+        'password' => 'otra-distinta',
+        'password_confirmation' => 'otra-distinta',
+    ])->assertForbidden();
+
+    expect(Hash::check('ocho-y-algo', $cuenta->refresh()->password))->toBeTrue();
+});
+
+test('a link that was not signed, or that expired, or whose email changed, opens nothing', function () {
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+    $cuenta->forceFill(['password' => null])->save();
+
+    // Sin firma: es lo que pasaría si alguien armara la URL a mano.
+    $this->get('/invitacion/'.$cuenta->id)->assertForbidden();
+
+    // Vencido. 48 horas es la vigencia; a las 49 ya no sirve.
+    $enlace = InvitacionDeCuenta::url($cuenta);
+    $this->travel(InvitacionDeCuenta::VIGENCIA_EN_HORAS + 1)->hours();
+    $this->get($enlace)->assertForbidden();
+    $this->travelBack();
+
+    // Y si alguien le corrige el email a la cuenta, los enlaces que ya salieron mueren:
+    // si no, un enlace viejo seguiría abriendo la cuenta de otra persona.
+    $enlace = InvitacionDeCuenta::url($cuenta);
+    $cuenta->forceFill(['email' => 'otra@mensajes.test'])->save();
+    $this->get($enlace)->assertForbidden();
+});
+
+test('the email can be sent again while the account still has no password', function () {
+    Notification::fake();
+
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+    $cuenta->forceFill(['password' => null])->save();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->post("/panel/users/{$cuenta->id}/invitacion")
+        ->assertRedirect();
+
+    Notification::assertSentTo($cuenta, InvitacionParaElegirContrasena::class);
+
+    // Una vez que eligió la contraseña, ese correo no resolvería nada: el enlace no
+    // abriría. El camino pasa a ser «olvidé mi contraseña».
+    $cuenta->forceFill(['password' => 'ya-tiene-una'])->save();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->post("/panel/users/{$cuenta->id}/invitacion")
+        ->assertForbidden();
+
+    // Y no lo manda quien no puede editar la cuenta: mandar un enlace para entrar a una
+    // cuenta no puede pedir menos que editarla. SEC-9.
+    $admin = usuarioCon(Rol::ADMIN);
+    $admin->forceFill(['password' => null])->save();
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->post("/panel/users/{$admin->id}/invitacion")
+        ->assertForbidden();
+});
+
+test('an administrator can still write a password by hand when editing', function () {
+    // Hace falta para cuando alguien perdió el acceso y no puede recibir el correo.
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$cuenta->id}", [
+            'name' => $cuenta->name,
+            'email' => $cuenta->email,
+            'rol_id' => $cuenta->rol_id,
+            'password' => 'ocho-o-mas',
+            'password_confirmation' => 'ocho-o-mas',
+        ])
+        ->assertRedirect('/panel/users');
+
+    expect(Hash::check('ocho-o-mas', $cuenta->refresh()->password))->toBeTrue();
+});
+
+test('a password shorter than eight characters is refused', function () {
+    // La regla de todo el sistema, que el 2026-12-02 pasó de doce con símbolos a ocho a
+    // secas. Ver App\Providers\AppServiceProvider.
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$cuenta->id}", [
+            'name' => $cuenta->name,
+            'email' => $cuenta->email,
+            'rol_id' => $cuenta->rol_id,
+            'password' => 'siete12',
+            'password_confirmation' => 'siete12',
+        ])
+        ->assertSessionHasErrors('password');
+
+    // Y ocho entra, sin pedir mayúsculas, ni números, ni símbolos: eso es lo que cambió.
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$cuenta->id}", [
+            'name' => $cuenta->name,
+            'email' => $cuenta->email,
+            'rol_id' => $cuenta->rol_id,
+            'password' => 'ochochar',
+            'password_confirmation' => 'ochochar',
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect(Hash::check('ochochar', $cuenta->refresh()->password))->toBeTrue();
+});
+
+test('the validation messages come back in Spanish', function () {
+    // ⚠️ `APP_LOCALE=es` no alcanza: Laravel no trae los idiomas adentro, y una clave que
+    // no esté en lang/es/validation.php cae al inglés sola. Esto es el centinela de que el
+    // archivo sigue completo, no de una pantalla.
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->post('/panel/users', [
+            'name' => '',
+            'email' => 'no-es-un-email',
+            'rol_id' => '',
+        ])
+        ->assertSessionHasErrors([
+            'name' => 'Hace falta completar el nombre.',
+            'email' => 'Eso no parece un email.',
+            'rol_id' => 'Hace falta completar el rol.',
+        ]);
+
+    // Y la de largo, que es la que trajo el cambio de regla.
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$cuenta->id}", [
+            'name' => $cuenta->name,
+            'email' => $cuenta->email,
+            'rol_id' => $cuenta->rol_id,
+            'password' => 'corta',
+            'password_confirmation' => 'corta',
+        ])
+        ->assertSessionHasErrors([
+            'password' => 'La contraseña tiene que tener al menos 8 caracteres.',
+        ]);
 });
 
 test('an email already taken by an account that was given up is refused', function () {
@@ -146,8 +347,6 @@ test('an email already taken by an account that was given up is refused', functi
         ->post('/panel/users', [
             'name' => 'Otro',
             'email' => 'ocupado@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRolDelPanel(Rol::EMPLEADO),
         ])
         ->assertSessionHasErrors('email');
@@ -176,8 +375,6 @@ test('a shop account needs a shop, and loses it when it stops being one', functi
         ->post('/panel/users', [
             'name' => 'El comercio',
             'email' => 'comercio@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRolDelPanel(Rol::RESTRINGIDO),
         ])
         // Sin comercio no se puede: sin cliente no hay pertenencia que comprobar, y la
@@ -211,8 +408,6 @@ test('an integration account cannot be saved without a client either', function 
         ->post('/panel/users', [
             'name' => 'La integración',
             'email' => 'integracion@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRolDelPanel(Rol::CLIENTE_API),
         ])
         ->assertSessionHasErrors('cliente_asignado_id');
@@ -224,8 +419,6 @@ test('an integration account cannot be saved without a client either', function 
         ->post('/panel/users', [
             'name' => 'La integración',
             'email' => 'integracion@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRolDelPanel(Rol::CLIENTE_API),
             'cliente_asignado_id' => $cliente->id,
         ])

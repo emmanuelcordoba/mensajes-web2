@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Auth\ElegirContrasenaController;
 use App\Http\Controllers\Panel\CadeteController;
 use App\Http\Controllers\Panel\ClienteController;
 use App\Http\Controllers\Panel\CobranzaSaldoController;
@@ -31,6 +32,32 @@ use Illuminate\Support\Facades\Route;
 | sistema viejo.
 */
 Route::view('/', 'landing')->name('home');
+
+/*
+| La invitación: donde alguien a quien le crearon una cuenta elige su contraseña.
+|
+| Pública a propósito —quien recibió el correo todavía no puede entrar—, y lo que la
+| protege es `signed`: la firma la hace `APP_KEY` y lleva el vencimiento adentro, así que
+| el middleware rechaza una URL fabricada o vencida antes de que el controlador corra.
+|
+| ⚠️ **Las dos comparten path, y hace falta que lo compartan.**
+| `URL::temporarySignedRoute` firma la URL, no el método, así que el formulario publica
+| contra la misma dirección que se abrió y la firma sigue sirviendo. Con dos paths
+| distintos habría que firmar dos veces, y renovar la firma en cada carga sería una forma
+| de estirar la vigencia recargando la página.
+|
+| El `throttle` es sobre el POST y no sobre el GET: el enlace se abre una vez y se
+| completa una vez, y 10 por minuto es de sobra para alguien que se equivoca al repetir la
+| contraseña. Ver App\Support\InvitacionDeCuenta.
+*/
+Route::middleware('signed')->group(function () {
+    Route::get('invitacion/{usuario}', [ElegirContrasenaController::class, 'mostrar'])
+        ->name('invitacion.elegir');
+
+    Route::post('invitacion/{usuario}', [ElegirContrasenaController::class, 'guardar'])
+        ->middleware('throttle:10,1')
+        ->name('invitacion.guardar');
+});
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::inertia('dashboard', 'dashboard')->name('dashboard');
@@ -404,6 +431,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 Route::get('users', [UserController::class, 'index'])->name('users.index');
                 Route::post('users', [UserController::class, 'store'])->name('users.store');
                 Route::get('users/{user}/edit', [UserController::class, 'edit'])->name('users.edit');
+                // Reenvía el correo con el que la cuenta elige su contraseña, para cuando
+                // el enlace venció o el correo se perdió. Pide lo mismo que editarla.
+                Route::post('users/{user}/invitacion', [UserController::class, 'reenviarInvitacion'])
+                    ->name('users.invitacion');
                 Route::patch('users/{user}', [UserController::class, 'update'])->name('users.update');
                 Route::delete('users/{user}', [UserController::class, 'destroy'])->name('users.destroy');
 

@@ -71,25 +71,33 @@ class UserForm
                             // email. Es la mitad de DATA-7 que no era obvia.
                             ->unique(ignoreRecord: true),
 
+                        /*
+                        | ⚠️ **Los dos campos de contraseña existen SÓLO al editar.** Una
+                        | cuenta nace sin contraseña y la elige quien la va a usar, desde
+                        | el enlace que recibe por correo: ver
+                        | `App\Support\InvitacionDeCuenta`, y `CreateUser`, que es donde
+                        | sale el aviso.
+                        |
+                        | Al editar siguen estando porque hacen falta para cuando alguien
+                        | perdió el acceso y no puede recibir el correo. En blanco
+                        | significa «no la toques»: sin `dehydrated`, un cambio de nombre
+                        | le borraría la contraseña a la persona.
+                        */
                         TextInput::make('password')
                             ->label('Contraseña')
                             ->password()
                             ->revealable()
                             ->rule(Password::default())
                             ->same('password_confirmation')
-                            ->required(fn (string $operation): bool => $operation === 'create')
-                            // Al editar, en blanco significa «no la toques». Sin esto, un
-                            // cambio de nombre le borraría la contraseña a la persona.
+                            ->visible(fn (string $operation): bool => $operation === 'edit')
                             ->dehydrated(fn (?string $state): bool => filled($state))
-                            ->helperText(fn (string $operation): ?string => $operation === 'edit'
-                                ? 'Dejala en blanco para no cambiarla.'
-                                : null),
+                            ->helperText('Dejala en blanco para no cambiarla. Es para cuando alguien perdió el acceso y no puede recibir el correo.'),
 
                         TextInput::make('password_confirmation')
                             ->label('Repetir contraseña')
                             ->password()
                             ->revealable()
-                            ->required(fn (string $operation): bool => $operation === 'create')
+                            ->visible(fn (string $operation): bool => $operation === 'edit')
                             // No es una columna: sólo existe para comparar.
                             ->dehydrated(false),
                     ]),

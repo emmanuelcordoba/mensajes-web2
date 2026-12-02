@@ -25,6 +25,8 @@ type CuentaEnLista = {
     color: string | null;
     rol: string | null;
     comercio: string | null;
+    /** Si todavía no eligió su contraseña, y por lo tanto no puede entrar. */
+    espera_contrasena: boolean;
     puede_editarse: boolean;
     puede_borrarse: boolean;
 };
@@ -101,6 +103,18 @@ export default function UsuariosIndex({
                                         </td>
                                         <td className="px-4 py-3">
                                             {cuenta.email}
+                                            {/* Una cuenta que nunca eligió su
+                                                contraseña no puede entrar, y desde
+                                                acá no se notaría. El reenvío del
+                                                correo está en su pantalla. */}
+                                            {cuenta.espera_contrasena && (
+                                                <Badge
+                                                    variant="outline"
+                                                    className="ml-2 align-middle"
+                                                >
+                                                    Sin contraseña
+                                                </Badge>
+                                            )}
                                         </td>
                                         <td className="px-4 py-3">
                                             {cuenta.rol ? (

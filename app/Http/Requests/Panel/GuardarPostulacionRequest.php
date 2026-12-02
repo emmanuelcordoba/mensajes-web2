@@ -115,16 +115,16 @@ class GuardarPostulacionRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'tipo_vehiculo' => 'vehículo',
-            'foto' => 'foto de perfil',
-            'dni_frente' => 'frente del DNI',
-            'dni_dorso' => 'dorso del DNI',
-            'boleta_de_servicio' => 'boleta de servicio',
-            'recomendado_por' => 'recomendado por',
-            'pregunta_experiencia_app' => 'experiencia con alguna app',
-            'pregunta_tiene_celular' => 'teléfono celular',
-            'pregunta_equipo_en_condiciones' => 'estado del equipo',
-            'pregunta_tiene_datos' => 'datos móviles',
+            'tipo_vehiculo' => 'el vehículo',
+            'foto' => 'la foto de perfil',
+            'dni_frente' => 'el frente del DNI',
+            'dni_dorso' => 'el dorso del DNI',
+            'boleta_de_servicio' => 'la boleta de servicio',
+            'recomendado_por' => 'quién lo recomendó',
+            'pregunta_experiencia_app' => 'la experiencia con alguna app',
+            'pregunta_tiene_celular' => 'el teléfono celular',
+            'pregunta_equipo_en_condiciones' => 'el estado del equipo',
+            'pregunta_tiene_datos' => 'los datos móviles',
         ];
     }
 }

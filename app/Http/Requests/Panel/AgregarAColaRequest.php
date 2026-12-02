@@ -95,6 +95,6 @@ class AgregarAColaRequest extends FormRequest
      */
     public function attributes(): array
     {
-        return ['numero_movil' => 'número de móvil'];
+        return ['numero_movil' => 'el número de móvil'];
     }
 }

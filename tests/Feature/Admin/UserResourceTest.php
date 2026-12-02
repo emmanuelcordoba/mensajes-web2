@@ -6,7 +6,9 @@ use App\Filament\Resources\Users\Pages\ListUsers;
 use App\Models\Cliente;
 use App\Models\Rol;
 use App\Models\User;
+use App\Notifications\InvitacionParaElegirContrasena;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 
 /*
@@ -58,14 +60,18 @@ test('the verification code of a user never reaches the listing', function () {
         ->assertDontSee('483927');
 });
 
-test('a new account is stored with the password hashed and the email normalised', function () {
+test('a new account is stored without a password, with the email normalised, and gets the email', function () {
+    Notification::fake();
+
+    // ⚠️ La pantalla no pide contraseña: la cuenta nace sin ninguna y la elige quien la va
+    // a usar, desde el enlace que recibe por correo. Ver App\Support\InvitacionDeCuenta.
     Livewire::test(CreateUser::class)
+        ->assertFormFieldDoesNotExist('password')
+        ->assertFormFieldDoesNotExist('password_confirmation')
         ->fillForm([
             'name' => 'Paula',
             // Con mayúsculas y espacios a propósito.
             'email' => '  Paula@Mensajes.Test  ',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRol(Rol::EMPLEADO),
         ])
         ->call('create')
@@ -74,8 +80,64 @@ test('a new account is stored with the password hashed and the email normalised'
     $creada = User::query()->where('name', 'Paula')->sole();
 
     expect($creada->email)->toBe('paula@mensajes.test')
-        ->and($creada->password)->not->toBe('una-contrasena-larga')
-        ->and(Hash::check('una-contrasena-larga', $creada->password))->toBeTrue();
+        ->and($creada->password)->toBeNull()
+        ->and($creada->esperaContrasena())->toBeTrue();
+
+    /*
+    | ⚠️ Esto es lo que más vale del test. El alta de /admin es otra pantalla que la de
+    | /panel, y el correo lo manda un `afterCreate` de la página: si alguien lo saca, no
+    | falla nada —la cuenta se crea igual— y queda una cuenta que no puede entrar y nadie
+    | avisado.
+    */
+    Notification::assertSentTo($creada, InvitacionParaElegirContrasena::class);
+});
+
+test('the account can be sent the email again from its own screen', function () {
+    Notification::fake();
+
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+    $cuenta->forceFill(['password' => null])->save();
+
+    Livewire::test(EditUser::class, ['record' => $cuenta->getKey()])
+        ->assertActionVisible('reenviar_invitacion')
+        ->callAction('reenviar_invitacion');
+
+    Notification::assertSentTo($cuenta, InvitacionParaElegirContrasena::class);
+
+    // Y el botón no está cuando ya eligió la contraseña: ese enlace no abriría nada.
+    $cuenta->forceFill(['password' => 'ya-tiene-una'])->save();
+
+    Livewire::test(EditUser::class, ['record' => $cuenta->getKey()])
+        ->assertActionHidden('reenviar_invitacion');
+});
+
+test('when editing, a password can still be written by hand', function () {
+    // Los dos campos existen sólo al editar, y hacen falta para cuando alguien perdió el
+    // acceso y no puede recibir el correo.
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+
+    Livewire::test(EditUser::class, ['record' => $cuenta->getKey()])
+        ->assertFormFieldExists('password')
+        ->fillForm([
+            'password' => 'ochochar',
+            'password_confirmation' => 'ochochar',
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect(Hash::check('ochochar', $cuenta->refresh()->password))->toBeTrue();
+});
+
+test('a password shorter than eight characters is refused when editing', function () {
+    $cuenta = usuarioCon(Rol::EMPLEADO);
+
+    Livewire::test(EditUser::class, ['record' => $cuenta->getKey()])
+        ->fillForm([
+            'password' => 'siete12',
+            'password_confirmation' => 'siete12',
+        ])
+        ->call('save')
+        ->assertHasFormErrors(['password']);
 });
 
 test('an email already taken by an account that was deleted is refused', function () {
@@ -91,8 +153,6 @@ test('an email already taken by an account that was deleted is refused', functio
         ->fillForm([
             'name' => 'Otro',
             'email' => 'ocupado@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'rol_id' => idDelRol(Rol::EMPLEADO),
         ])
         ->call('create')
@@ -123,8 +183,6 @@ test('the shop an account can see is only asked for when the role is a shop', fu
         ->fillForm([
             'name' => 'El comercio',
             'email' => 'comercio@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'cliente_asignado_id' => $comercio->id,
         ])
         ->call('create')
@@ -148,8 +206,6 @@ test('and an integration is asked for its client too, with the other wording', f
         ->fillForm([
             'name' => 'La integración',
             'email' => 'integracion@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
         ])
         ->call('create')
         // Sin cliente no se crea: sería una integración cargando pedidos que no tienen a
@@ -161,8 +217,6 @@ test('and an integration is asked for its client too, with the other wording', f
             'rol_id' => idDelRol(Rol::CLIENTE_API),
             'name' => 'La integración',
             'email' => 'integracion@mensajes.test',
-            'password' => 'una-contrasena-larga',
-            'password_confirmation' => 'una-contrasena-larga',
             'cliente_asignado_id' => $cliente->id,
         ])
         ->call('create')

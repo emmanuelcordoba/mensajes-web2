@@ -11,11 +11,11 @@ use Illuminate\Validation\Rules\Password;
 /**
  * Lo que el panel acepta al crear o editar una cuenta.
  *
- * Una sola clase para los dos caminos: las diferencias son dos —la contraseña es
- * obligatoria sólo al crear, y al editar el email se compara ignorando la propia fila—,
- * y tenerlas juntas es lo que hace que no se separen. En el sistema viejo eran dos
- * `FormRequest` y la regla del rol estaba sólo en el de alta, así que la edición no la
- * tenía: por eso allá el rol directamente no se podía cambiar.
+ * Una sola clase para los dos caminos: las diferencias son dos —la contraseña no se
+ * acepta al crear y es opcional al editar, y al editar el email se compara ignorando la
+ * propia fila—, y tenerlas juntas es lo que hace que no se separen. En el sistema viejo
+ * eran dos `FormRequest` y la regla del rol estaba sólo en el de alta, así que la edición
+ * no la tenía: por eso allá el rol directamente no se podía cambiar.
  */
 class GuardarUsuarioRequest extends FormRequest
 {
@@ -61,14 +61,24 @@ class GuardarUsuarioRequest extends FormRequest
                 Rule::unique('users', 'email')->ignore($editando?->id),
             ],
 
-            // Al editar, en blanco significa «no la toques». Sin esto, un cambio de
-            // nombre le borraría la contraseña a la persona.
-            'password' => [
-                $editando === null ? 'required' : 'nullable',
-                'string',
-                Password::default(),
-                'confirmed',
-            ],
+            /*
+            | ⚠️ **Al crear, la contraseña está PROHIBIDA, no ausente.** Una cuenta del
+            | panel nace sin contraseña, y la elige quien la va a usar desde el enlace que
+            | le llega por correo: ver `App\Support\InvitacionDeCuenta`.
+            |
+            | `prohibited` y no simplemente sacar la regla, porque el guardado escribe la
+            | contraseña si viene. Sin esta línea, agregar `password` al cuerpo del POST
+            | alcanzaría para elegirle la contraseña a otra persona desde afuera del
+            | formulario. Es la misma forma de SEC-4: una regla que no está no es una regla
+            | que prohíbe.
+            |
+            | Al editar sigue siendo opcional, porque hace falta para cuando alguien perdió
+            | el acceso y no puede recibir el correo. En blanco significa «no la toques»:
+            | sin eso, un cambio de nombre le borraría la contraseña a la persona.
+            */
+            'password' => $editando === null
+                ? ['prohibited']
+                : ['nullable', 'string', Password::default(), 'confirmed'],
 
             'rol_id' => [
                 'required',
@@ -139,17 +149,23 @@ class GuardarUsuarioRequest extends FormRequest
     }
 
     /**
+     * Sólo el campo cuyo nombre no es el de todo el sistema.
+     *
+     * `name`, `email`, `password` y `rol_id` salen de `lang/es/validation.php`, que es
+     * donde viven los nombres por omisión: repetirlos acá es una copia que puede quedar
+     * distinta de la otra.
+     *
      * @return array<string, string>
      */
     public function attributes(): array
     {
         return [
-            'name' => 'nombre',
-            'rol_id' => 'rol',
-            // ⚠️ «Cliente» y no «comercio»: para una cuenta `restringido` es su comercio,
-            // pero para una integración es el cliente al que se le factura, y el mensaje de
-            // error lo lee la misma persona en las dos pantallas.
-            'cliente_asignado_id' => 'cliente',
+            // ⚠️ «El cliente» y no «el comercio»: para una cuenta `restringido` es su
+            // comercio, pero para una integración es el cliente al que se le factura, y el
+            // mensaje de error lo lee la misma persona en las dos pantallas. Por eso acá
+            // tapa a `cliente_asignado_id` del archivo global, que dice «el cliente
+            // asignado».
+            'cliente_asignado_id' => 'el cliente',
         ];
     }
 }

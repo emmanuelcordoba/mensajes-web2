@@ -149,9 +149,9 @@ class GuardarCadeteRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'numero_movil' => 'número de móvil',
-            'tipo_vehiculo' => 'vehículo',
-            'tiene_monto_semanal_personal' => 'cuota semanal propia',
+            'numero_movil' => 'el número de móvil',
+            'tipo_vehiculo' => 'el vehículo',
+            'tiene_monto_semanal_personal' => 'la cuota semanal propia',
         ];
     }
 }

@@ -624,7 +624,16 @@ test('the depto rules point at the fields the app actually sends', function () {
         ->assertStatus(422);
 
     expect($respuesta->json('code'))->toBe(422)
-        ->and($respuesta->json('error.direccion_origen_depto.0'))->toContain('departamento (A)');
+        /*
+        | ⚠️ Con mayúscula, porque el mensaje arranca con el nombre del campo y la
+        | plantilla de `lang/es/validation.php` usa `:Attribute`, que lo capitaliza.
+        |
+        | Desde el 2026-12-02 este mensaje viene en castellano —«Departamento (A) no puede
+        | tener más de 10 caracteres.»—. Antes salía en inglés: `max` no estaba traducido y
+        | caía al idioma de respaldo. Lo lee la app del cliente, así que el cambio se ve en
+        | el teléfono.
+        */
+        ->and($respuesta->json('error.direccion_origen_depto.0'))->toContain('Departamento (A)');
 
     expect(Pedido::query()->count())->toBe(0);
 });
@@ -670,7 +679,8 @@ test('ninguno de los tres montos puede pasar de lo que entra en la columna', fun
 
     expect($respuesta->json('error.'.$campo.'.0'))
         // El mensaje dice la cifra, porque un «demasiado grande» sin número no se puede
-        // corregir: `lang/es/validation.php` no traduce `max` y sin esto venía en inglés.
+        // corregir. Desde el 2026-12-02 además está en castellano:
+        // `lang/es/validation.php` ya traduce `max`, que es lo que faltaba.
         ->toContain(Monto::comoTexto(Monto::maximo()))
         ->and(Pedido::query()->count())->toBe(0);
 })->with(['costo', 'envia_dinero_monto', 'valor_declarado']);

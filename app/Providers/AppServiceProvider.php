@@ -171,14 +171,32 @@ class AppServiceProvider extends ServiceProvider
             app()->isProduction(),
         );
 
-        Password::defaults(fn (): ?Password => app()->isProduction()
-            ? Password::min(12)
-                ->mixedCase()
-                ->letters()
-                ->numbers()
-                ->symbols()
-                ->uncompromised()
-            : null,
+        /*
+        | La contraseña mínima de todo el sistema: ocho caracteres cualesquiera, y que no
+        | aparezca en filtraciones conocidas.
+        |
+        | Hasta el 2026-12-02 esto pedía doce caracteres con mayúscula, minúscula, número y
+        | símbolo. Se bajó a propósito: las reglas de composición empujan a la gente a la
+        | misma docena de formas previsibles —«Mensajes2026!»— y a anotar la contraseña,
+        | que es exactamente lo que no se quiere de la cuenta que entra al panel. La
+        | recomendación del NIST (SP 800-63B) es la de acá: largo mínimo bajo y lista
+        | negra, en lugar de composición obligatoria.
+        |
+        | ⚠️ `uncompromised()` SÓLO en producción, y no por comodidad: consulta el servicio
+        | de Have I Been Pwned por los primeros cinco caracteres del SHA-1 —k-anonymity: la
+        | contraseña no sale de acá—, y eso es una llamada HTTP dentro de una validación.
+        | En la suite haría que cada test que guarda una contraseña saliera a internet, con
+        | lo que la suite dejaría de poder correr sin red y pasaría a fallar por cosas que
+        | no son el código. El largo mínimo sí vale en todos los entornos, así que un test
+        | que mande una contraseña de siete caracteres falla igual que producción.
+        |
+        | Si el servicio no contesta, la regla deja pasar la contraseña: así lo hace
+        | `NotPwnedVerifier` de Laravel. Es lo correcto para un control de este tipo —no se
+        | bloquea un alta porque un tercero esté caído—, pero vale saberlo.
+        */
+        Password::defaults(fn (): Password => app()->isProduction()
+            ? Password::min(8)->uncompromised()
+            : Password::min(8),
         );
     }
 }

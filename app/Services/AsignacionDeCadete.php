@@ -248,7 +248,7 @@ class AsignacionDeCadete
         // es nullable —`Cliente` usa SoftDeletes— y el sistema viejo hace
         // `$pedido->cliente->fcm_token` sin mirar, que es un 500 cuando el comercio está
         // dado de baja.
-        NotificacionesAlTelefono::pedidoCotizado(self::tokenDelCliente($pedido));
+        NotificacionesAlTelefono::pedidoCotizado(self::tokenDelCliente($pedido), $pedido->id);
     }
 
     /**

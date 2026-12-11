@@ -130,6 +130,18 @@ Route::prefix('v2/clientesapp')->middleware(['auth:sanctum', 'rol:cliente_app'])
 
     Route::get('pedidos/cotizar', [PedidoControllerV2::class, 'cotizar'])
         ->name('api.cliente-app.v2.pedidos.cotizar');
+
+    /*
+    | Los que esperan que el cliente conteste: con esto la app avisa en la pantalla de inicio
+    | y pone el punto en la pestaña.
+    |
+    | ⚠️ Endpoint propio, por lo mismo que `configuracion`: esto cambia cuando la central
+    | cotiza y el carrusel de `getinicio` casi nunca. Y va en la V2 porque es nuevo: ningún
+    | teléfono publicado lo pide.
+    */
+    Route::get('pedidos/a-responder', [PedidoControllerV2::class, 'aResponder'])
+        ->name('api.cliente-app.v2.pedidos.a-responder');
+
     Route::post('pedidos', [PedidoControllerV2::class, 'store'])
         ->name('api.cliente-app.v2.pedidos.store');
 

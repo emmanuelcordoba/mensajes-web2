@@ -98,7 +98,7 @@ class PedidoDelCadete
                 ->delay(now()->addHours(self::HORAS_HASTA_EL_AVISO));
         }
 
-        NotificacionesAlTelefono::pedidoEnCamino(self::tokenDelCliente($pedido));
+        NotificacionesAlTelefono::pedidoEnCamino(self::tokenDelCliente($pedido), $pedido->id);
 
         return true;
     }
@@ -175,7 +175,7 @@ class PedidoDelCadete
             // cadete desde su teléfono. Ver PANEL-13.
             $cadete->cobrarSaldoPedido($pedido);
 
-            NotificacionesAlTelefono::pedidoFinalizado(self::tokenDelCliente($pedido));
+            NotificacionesAlTelefono::pedidoFinalizado(self::tokenDelCliente($pedido), $pedido->id);
 
             return true;
         });

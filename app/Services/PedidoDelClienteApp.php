@@ -57,6 +57,33 @@ class PedidoDelClienteApp
     ];
 
     /**
+     * Y en qué estado un pedido está esperando que el cliente haga algo.
+     *
+     * ⚠️ **Sólo «Cotizado», y «Aceptado» NO está.** Desde el lado del cliente los dos son
+     * «ya contesté o todavía no»: aceptado significa que contestó, y el pedido pasa a esperar
+     * a la central. Lo que esta lista alimenta es el aviso de «tenés algo que mirar», y
+     * avisarle de un pedido que ya aceptó es mandarlo a una pantalla donde no hay nada que
+     * tocar.
+     *
+     * ⚠️ **«Sin asignar» tampoco.** Ése espera a que la oficina lo cotice: es nuestro turno,
+     * no el suyo.
+     *
+     * @var list<string>
+     */
+    public const ESPERAN_SU_RESPUESTA = [
+        Pedido::ESTADO_COTIZADO,
+    ];
+
+    /**
+     * Cuántos pedidos esperando respuesta se devuelven como máximo.
+     *
+     * Medido el 2026-11-26: el cliente con más pedidos tiene 19.387 y los que esperaban algo
+     * de él eran 2. El tope está para que esto no pueda convertirse en una consulta grande,
+     * no porque se espere llegar.
+     */
+    public const TOPE_A_RESPONDER = 20;
+
+    /**
      * Cuántos pedidos devuelve el listado cuando nadie pide un límite.
      *
      * ⚠️ **Es un tope de seguridad, no la página.** La app publicada no manda parámetros y
@@ -146,6 +173,33 @@ class PedidoDelClienteApp
             $ultimo->created_at,
             $ultimo->id,
         ]);
+    }
+
+    /**
+     * Los pedidos que están esperando que el cliente conteste, el más nuevo primero.
+     *
+     * Es lo que la app pregunta para avisar en la pantalla de inicio y poner el punto en la
+     * pestaña, sin tener que traerse el listado y contar.
+     *
+     * ⚠️ **No se devuelve sólo un número.** La app muestra de qué pedido habla —número y
+     * precio— y lleva ahí al tocarlo, y con un contador tendría que pedir el listado igual.
+     * Son dos o tres pedidos: el campo que se ahorraría no paga el viaje de más.
+     *
+     * ⚠️ **Y no entra en `getinicio`**, por lo mismo que la configuración tampoco: eso es el
+     * carrusel, que cambia poco y se puede guardar, y esto cambia cuando la central cotiza.
+     * Mezclarlos obliga a pedir las dos cosas cada vez que hace falta una.
+     *
+     * @return Collection<int, Pedido>
+     */
+    public function aResponder(Cliente $cliente): Collection
+    {
+        return Pedido::query()
+            ->where('cliente_id', $cliente->id)
+            ->whereIn('estado', self::ESPERAN_SU_RESPUESTA)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(self::TOPE_A_RESPONDER)
+            ->get();
     }
 
     /** Si este pedido es de este cliente. */

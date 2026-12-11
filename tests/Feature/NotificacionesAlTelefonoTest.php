@@ -16,8 +16,12 @@ use Illuminate\Support\Facades\Queue;
 | viene leyendo en la mano desde años. Este archivo los fija: cambiar «Te acaban de asignar
 | un nuevo pedido» por otra redacción es una decisión, no un refactor.
 |
-| ⚠️ Y `data` NO se manda, igual que allá, aunque cada aviso tenga su `type`. El porqué —y lo
+| ⚠️ Y el `type` NO se manda, igual que allá, aunque cada aviso tenga el suyo. El porqué —y lo
 | que cambiaría prenderlo— está en `EnviarNotificacion` y en `config/services.php`.
+|
+| ⚠️ Los tres avisos al cliente SÍ mandan `data`, con el id del pedido, y eso no depende de
+| ese interruptor: es lo que hace que tocar la notificación abra ese pedido. Lo que el
+| interruptor evita es cambiarle la rama a la app del cadete, que es la que lee `type`.
 */
 
 /** @return array{string, string, string|null} */
@@ -59,15 +63,37 @@ test('the words are the ones from the old system', function (string $metodo, arr
         'pedidoPerdido', [], 'Atención', 'Pedido perdido por no haberlo confirmado en un lapso de 5 minutos.', null,
     ],
     'al cliente, cotizado' => [
-        'pedidoCotizado', [], 'Pedido actualizado', 'Su pedido fue cotizado.', 'pedido-actualizado',
+        'pedidoCotizado', [77], 'Pedido actualizado', 'Su pedido fue cotizado.', 'pedido-actualizado',
     ],
     'al cliente, en camino' => [
-        'pedidoEnCamino', [], 'Pedido actualizado', 'Su pedido está en camino.', 'pedido-actualizado',
+        'pedidoEnCamino', [77], 'Pedido actualizado', 'Su pedido está en camino.', 'pedido-actualizado',
     ],
     'al cliente, entregado' => [
-        'pedidoFinalizado', [], 'Pedido finalizado', 'Su pedido fue realizado.', 'pedido-finalizado',
+        'pedidoFinalizado', [77], 'Pedido finalizado', 'Su pedido fue realizado.', 'pedido-finalizado',
     ],
 ]);
+
+// -------------------------------------------- lo que el aviso lleva adentro
+
+test('the three notices to the client carry the order, so tapping one opens it', function (string $metodo) {
+    NotificacionesAlTelefono::{$metodo}('token-del-telefono', 1234);
+
+    $trabajo = (Queue::pushedJobs()[EnviarNotificacion::class] ?? [])[0]['job'];
+
+    // ⚠️ Texto y no número: es lo único que FCM lleva en `data`.
+    expect($trabajo->datos)->toBe(['pedido' => '1234']);
+})->with(['pedidoCotizado', 'pedidoEnCamino', 'pedidoFinalizado']);
+
+test('the notices to the courier carry nothing, so that app does not change', function () {
+    // Es la mitad de por qué `datos` puede salir sin interruptor: la app del cadete ramifica
+    // sobre `data.type` y hoy cae siempre en la rama genérica. Si estos avisos empezaran a
+    // llevar `data`, eso cambiaría en la mano de alguien.
+    NotificacionesAlTelefono::nuevoPedido('token-del-telefono');
+
+    $trabajo = (Queue::pushedJobs()[EnviarNotificacion::class] ?? [])[0]['job'];
+
+    expect($trabajo->datos)->toBe([]);
+});
 
 test('each reason for blocking has its own words', function () {
     NotificacionesAlTelefono::bloqueado('token', MotivoBloqueo::FALTA_DE_PAGO);
@@ -153,6 +179,38 @@ test('the switch is what puts the type on the wire', function () {
     (new EnviarNotificacion('token', 'Nuevo pedido', 'Te toca', 'nuevo-pedido'))->handle();
 
     Http::assertSent(fn ($peticion): bool => $peticion->data()['message']['data'] === ['type' => 'nuevo-pedido']);
+});
+
+test('the order id goes on the wire with the switch off, which is how the app finds it', function () {
+    Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
+    Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
+    config([
+        'services.firebase.proyecto' => 'proyecto',
+        // ⚠️ Apagado, que es como está en producción. Es la prueba de que las dos cosas son
+        // independientes: si el `datos` quedara atado a este interruptor, el aviso llegaría
+        // sin el pedido y la app volvería a abrirse donde estaba.
+        'services.firebase.enviar_el_tipo' => false,
+    ]);
+
+    (new EnviarNotificacion('token', 'Pedido actualizado', 'Su pedido fue cotizado.', 'pedido-actualizado', ['pedido' => '1234']))->handle();
+
+    Http::assertSent(fn ($peticion): bool => $peticion->data()['message']['data'] === ['pedido' => '1234']);
+});
+
+test('with the switch on, the type and the order travel together', function () {
+    Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
+    Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
+    config([
+        'services.firebase.proyecto' => 'proyecto',
+        'services.firebase.enviar_el_tipo' => true,
+    ]);
+
+    (new EnviarNotificacion('token', 'Pedido actualizado', 'Su pedido fue cotizado.', 'pedido-actualizado', ['pedido' => '1234']))->handle();
+
+    Http::assertSent(fn ($peticion): bool => $peticion->data()['message']['data'] === [
+        'pedido' => '1234',
+        'type' => 'pedido-actualizado',
+    ]);
 });
 
 test('without Firebase configured nothing is sent, and it is written down', function () {

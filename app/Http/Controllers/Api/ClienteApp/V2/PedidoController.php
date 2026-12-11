@@ -43,13 +43,13 @@ class PedidoController extends ControladorDeLaApp
     {
         self::elCliente($request);
 
-        $garantia = $request->input('envia_dinero_monto');
+        $montoCrudo = $request->input('envia_dinero_monto');
+        $garantia = is_numeric($montoCrudo) ? (string) $montoCrudo : null;
 
-        $costo = $cotizador->cotizar(
-            $request->integer('distancia'),
-            $request->boolean('retorno_origen'),
-            is_numeric($garantia) ? (string) $garantia : null,
-        );
+        $metros = $request->integer('distancia');
+        $retorno = $request->boolean('retorno_origen');
+
+        $costo = $cotizador->cotizar($metros, $retorno, $garantia);
 
         return response()->json([
             'ok' => true,
@@ -59,6 +59,15 @@ class PedidoController extends ControladorDeLaApp
             'costo' => Pedido::montoParaMostrar($costo),
             // Y esto es texto o null, también declarado. Es un cartel que la oficina edita.
             'tiempo_de_demora' => Configuracion::valor('TIEMPO_DE_DEMORA'),
+
+            // ⚠️ De qué está hecho ese precio, para que la app pueda poner «suma $1.800» al
+            // lado del interruptor del retorno en vez de dejar que lo elijan a ciegas. Las
+            // tres partes suman exacto el `costo`; el porqué, y por qué esto no se calcula en
+            // el teléfono, están en `Cotizador::desglose()`.
+            'desglose' => array_map(
+                Pedido::montoParaMostrar(...),
+                $cotizador->desglose($metros, $retorno, $garantia),
+            ),
         ]);
     }
 

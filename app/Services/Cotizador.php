@@ -102,6 +102,53 @@ class Cotizador
     }
 
     /**
+     * De qué está hecho el precio de ese viaje, para poder mostrárselo a quien lo pide.
+     *
+     * ⚠️ **Existe porque la app no puede calcular esto sola, y la tentación es que lo haga.**
+     * Para que el teléfono pueda decir «el retorno suma $1.800» al lado del interruptor
+     * necesita el número, y el número no sale de multiplicar dos constantes: el retorno es un
+     * porcentaje sobre el total —mínimo incluido— cuyo valor cambia a partir de los 5 km, y
+     * la garantía se cobra por cada mil ENTEROS pasando los 1.000. Mandarle los parámetros
+     * sería tener la tarifa escrita en dos lugares, y el día que la oficina cambie una
+     * configuración el teléfono mostraría un precio y el servidor cobraría otro. Así que las
+     * cuentas se hacen una sola vez, acá, y lo que viaja es el resultado.
+     *
+     * ⚠️ **Las tres partes suman EXACTO el total, y no es casualidad: es telescópica.** Cada
+     * una es la diferencia entre dos cotizaciones ya redondeadas, encadenadas, así que los
+     * redondeos intermedios se cancelan entre sí:
+     *
+     *     base                      = c(sin nada)
+     *     + retorno    (si se pidió) = c(con retorno) - c(sin nada)
+     *     + garantia                 = c(todo)        - c(con las opciones, sin garantía)
+     *     ------------------------------------------------------------------
+     *                                = c(todo)        = el costo que se cobra
+     *
+     * Restar porcentajes aparte y redondear cada uno por su cuenta daría una diferencia de
+     * un centavo en algún borde, y un peso de diferencia en un precio es un reclamo.
+     *
+     * ⚠️ **`retorno` viaja siempre, esté pedido o no.** Es a propósito: es lo que la app
+     * muestra ANTES de que lo prendan, que es el único momento en el que sirve saberlo.
+     *
+     * @param  int  $metros  Lo que contesta Google Directions, igual que `cotizar()`.
+     * @param  string|null  $garantia  Lo que el cadete lleva en mano, como lo guarda la columna.
+     * @return array{base: numeric-string, retorno: numeric-string, garantia: numeric-string}
+     */
+    public function desglose(int $metros, bool $retornoOrigen = false, ?string $garantia = null): array
+    {
+        $pelado = $this->cotizar($metros);
+        $conRetorno = $this->cotizar($metros, true);
+
+        // El total que dan las opciones elegidas sin la garantía: el eslabón del medio.
+        $sinGarantia = $retornoOrigen ? $conRetorno : $pelado;
+
+        return [
+            'base' => $pelado,
+            'retorno' => bcsub($conRetorno, $pelado, 2),
+            'garantia' => bcsub($this->cotizar($metros, $retornoOrigen, $garantia), $sinGarantia, 2),
+        ];
+    }
+
+    /**
      * La garantía más grande que se puede recibir sin que el precio se salga de la columna.
      *
      * ⚠️ **No alcanza con que la garantía entre en `pedidos.garantia`**, y es la parte que no

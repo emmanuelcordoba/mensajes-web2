@@ -619,7 +619,7 @@ test('the depto rules point at the fields the app actually sends', function () {
 
     $respuesta = $this->actingAs($cliente->user, 'sanctum')
         ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
-            'direccion_origen_depto' => 'un departamento con un nombre larguísimo',
+            'direccion_origen_depto' => str_repeat('Torre 2 - departamento 3B, ', 3),
         ]))
         ->assertStatus(422);
 
@@ -629,7 +629,7 @@ test('the depto rules point at the fields the app actually sends', function () {
         | plantilla de `lang/es/validation.php` usa `:Attribute`, que lo capitaliza.
         |
         | Desde el 2026-12-02 este mensaje viene en castellano —«Departamento (A) no puede
-        | tener más de 10 caracteres.»—. Antes salía en inglés: `max` no estaba traducido y
+        | tener más de 50 caracteres.»—. Antes salía en inglés: `max` no estaba traducido y
         | caía al idioma de respaldo. Lo lee la app del cliente, así que el cambio se ve en
         | el teléfono.
         */

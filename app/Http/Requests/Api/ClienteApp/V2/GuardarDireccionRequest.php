@@ -36,7 +36,7 @@ class GuardarDireccionRequest extends PeticionDeLaApp
             'place_id' => ['required', 'string', 'max:255'],
 
             'calle_altura' => ['required', 'string', 'max:40'],
-            'depto' => ['nullable', 'string', 'max:10'],
+            'depto' => ['nullable', 'string', 'max:50'],
 
             // Cómo le dice el cliente: «Local», «Depósito», «Casa de mamá».
             'etiqueta' => ['nullable', 'string', 'max:30'],

@@ -46,11 +46,11 @@ class CrearPedidoRequest extends PeticionDeLaApp
     {
         return [
             'direccion_origen_calle_altura' => ['required', 'string', 'max:40'],
-            'direccion_origen_depto' => ['nullable', 'string', 'max:10'],
+            'direccion_origen_depto' => ['nullable', 'string', 'max:50'],
             'direccion_origen_localidad' => ['required', 'string', 'max:30'],
 
             'direccion_destino_calle_altura' => ['required', 'string', 'max:40'],
-            'direccion_destino_depto' => ['nullable', 'string', 'max:10'],
+            'direccion_destino_depto' => ['nullable', 'string', 'max:50'],
             'direccion_destino_localidad' => ['required', 'string', 'max:30'],
 
             ...self::elPunto('origen'),

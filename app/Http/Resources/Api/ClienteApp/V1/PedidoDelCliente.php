@@ -72,6 +72,7 @@ class PedidoDelCliente extends JsonResource
             'direccion' => $this->direccion,
             'destino' => $this->destino,
             'telefono' => $this->telefono,
+            'responsable' => $this->responsable,
             'detalle' => $this->detalle,
             // Texto y sin los ceros de atrás: las dos pantallas lo imprimen tal cual.
             'valor' => Pedido::montoParaMostrar($this->valor),
@@ -125,6 +126,7 @@ class PedidoDelCliente extends JsonResource
             'tipo_paquete' => $pedido->tipo_paquete,
             'peso_paquete' => $pedido->peso_paquete,
             'retorno_origen' => $pedido->retorno_origen,
+            'responsable' => $pedido->responsable,
         ];
     }
 

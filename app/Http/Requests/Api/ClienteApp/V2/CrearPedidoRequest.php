@@ -64,12 +64,22 @@ class CrearPedidoRequest extends PeticionDeLaApp
             'peso_paquete' => ['required', 'string', 'max:255'],
             'retorno_origen' => ['required', 'boolean'],
 
-            // La garantía mueve el precio; el valor declarado sólo se guarda. Por eso los
-            // dos topes son distintos. Ver `Cotizador::garantiaMaxima()`.
+            // ⚠️ **Las dos mueven el precio**: se cubren con la misma garantía, que el
+            // cotizador cobra por cada mil. Los topes son distintos igual, porque la garantía
+            // que el cadete lleva en mano tiene su propio límite: ver `Cotizador::garantiaMaxima()`.
             'envia_dinero_monto' => ['nullable', 'numeric', 'min:1', $this->topeDeLaGarantia()],
             'valor_declarado' => ['nullable', 'numeric', 'min:1', $this->topeDelMonto()],
 
-            'telefono' => ['required', 'string', 'max:255'],
+            // ⚠️ **`max:20`, que es lo que entra en la columna.** Decía 255: un teléfono de 30
+            // caracteres pasaba la validación y moría en el insert. La app corta en 20, así que
+            // nunca llegó a pasar desde ahí.
+            'telefono' => ['required', 'string', 'max:20'],
+
+            // Quién recibe el pedido. La columna se llama `responsable` por herencia y ya la
+            // llenan el panel y la API; la app del cliente era la única que no preguntaba,
+            // así que el cadete llegaba a una dirección y preguntaba por nadie.
+            'responsable' => ['nullable', 'string', 'max:255'],
+
             'detalle' => ['nullable', 'string', 'max:255'],
         ];
     }
@@ -147,6 +157,7 @@ class CrearPedidoRequest extends PeticionDeLaApp
             'direccion_destino_depto' => 'departamento (B)',
             'direccion_destino_localidad' => 'localidad (B)',
             'telefono' => 'teléfono',
+            'responsable' => 'quién recibe',
         ];
     }
 }

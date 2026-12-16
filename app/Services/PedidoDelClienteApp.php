@@ -288,11 +288,25 @@ class PedidoDelClienteApp
             $pedido->peso_paquete = $datos['peso_paquete'];
             $pedido->retorno_origen = (bool) $datos['retorno_origen'];
             $pedido->telefono = $datos['telefono'];
+
+            // Quién recibe. El nombre de la columna es heredado —el panel y la API ya la usan
+            // para lo mismo— y el cadete la ve en su app, así que no hizo falta nada nuevo:
+            // sólo que la app del cliente preguntara.
+            $pedido->responsable = $datos['responsable'] ?? null;
             $pedido->detalle = $datos['detalle'] ?? null;
 
             // ⚠️ Los campos de plata, como texto y con null cuando no vienen: es la
             // convención del resto del sistema y las columnas son nullable.
             $pedido->valor = Pedido::comoMonto((string) $datos['costo']);
+            // ⚠️ **Lo que se cobro por la garantia se reconstruye con estos dos juntos**:
+            // el cotizador cobra por cada mil de `garantia + valor_declarado`, porque las dos
+            // cosas se cubren con la misma garantia. `garantia` guarda solo la plata que el
+            // cadete lleva en mano, que es lo que el cadete necesita saber; el valor declarado
+            // tiene su columna y no se mezcla.
+            //
+            // Esto es cierto porque la app cotiza con esos mismos dos valores y manda los dos.
+            // Hasta el 2026-12-16 no lo era: con el interruptor de dinero en no, cotizaba con
+            // el monto igual y lo mandaba en null. Ver `AltaPage.laGarantia()`.
             $pedido->garantia = self::monto($datos['envia_dinero_monto'] ?? null);
             $pedido->valor_declarado = self::monto($datos['valor_declarado'] ?? null);
 

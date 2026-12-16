@@ -568,6 +568,58 @@ test('the client loads an order and it is born accepted', function () {
         ->and(LogEstadoPedido::query()->where('pedido_id', $pedido->id)->count())->toBe(1);
 });
 
+test('quien recibe el pedido se guarda, y vuelve en el detalle', function () {
+    // ⚠️ La columna se llama `responsable` por herencia, y ya la llenaban el panel y la
+    // API: la app del cliente era la única que no preguntaba, así que el cadete llegaba a
+    // una dirección y preguntaba por nadie.
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'responsable' => 'Marcela, del segundo piso',
+        ]))
+        ->assertOk();
+
+    $pedido = Pedido::query()->sole();
+
+    expect($pedido->responsable)->toBe('Marcela, del segundo piso');
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->getJson('/api/clientesapp/pedidos/'.$pedido->id)
+        ->assertOk()
+        ->assertJsonPath('pedido.responsable', 'Marcela, del segundo piso');
+});
+
+test('y si no lo dicen, el pedido entra igual', function () {
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta())
+        ->assertOk();
+
+    expect(Pedido::query()->sole()->responsable)->toBeNull();
+});
+
+test('el teléfono no puede pasar de lo que entra en la columna', function () {
+    // ⚠️ La regla decía `max:255` y la columna es de 20: un teléfono largo pasaba la
+    // validación y moría en el insert.
+    laTarifaDeLaApp();
+
+    $cliente = unClienteConPedidos();
+
+    $this->actingAs($cliente->user, 'sanctum')
+        ->postJson('/api/v2/clientesapp/pedidos', elFormularioDeAlta([
+            'telefono' => str_repeat('3', 21),
+        ]))
+        ->assertStatus(422);
+
+    expect(Pedido::query()->count())->toBe(0);
+});
+
 test('the addresses are built the way the printed slip reads them', function () {
     laTarifaDeLaApp();
 

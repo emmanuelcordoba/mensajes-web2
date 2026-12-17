@@ -38,6 +38,18 @@ function pedidoAsignadoHace(int $minutos): Pedido
     return $pedido->fresh();
 }
 
+/**
+ * El reloj de ese pedido.
+ *
+ * A estas pruebas el cadete les da igual —miden la cola, no la cancelación—, pero el
+ * trabajo lleva a quién se le dio el pedido desde que un reloj viejo cancelaba la
+ * asignación del que vino después. Ver `CancelarPedidoSinConfirmar`.
+ */
+function relojDe(Pedido $pedido): CancelarPedidoSinConfirmar
+{
+    return new CancelarPedidoSinConfirmar($pedido, $pedido->cadete_id ?? 0);
+}
+
 test('an admin reaches the queue screen', function () {
     $this->actingAs(usuarioCon(Rol::ADMIN))
         ->get('/admin/cola')
@@ -63,13 +75,13 @@ test('nobody else reaches the queue screen', function (?string $rol) {
 test('a deferred job that has not matured yet is not late', function () {
     // ⚠️ El reloj de los cinco minutos está esperando A PROPÓSITO. Si contara como atraso,
     // la alarma estaría encendida cada vez que alguien asigna un pedido y no diría nada.
-    Queue::connection('database')->later(300, new CancelarPedidoSinConfirmar(pedidoAsignadoHace(0)));
+    Queue::connection('database')->later(300, relojDe(pedidoAsignadoHace(0)));
 
     expect(app(EstadoDeLaCola::class)->segundosDelMasViejo())->toBeNull();
 });
 
 test('a job that is overdue is late, and says by how much', function () {
-    Queue::connection('database')->push(new CancelarPedidoSinConfirmar(pedidoAsignadoHace(0)));
+    Queue::connection('database')->push(relojDe(pedidoAsignadoHace(0)));
 
     DB::table('jobs')->update(['available_at' => now()->subMinutes(70)->getTimestamp()]);
 
@@ -83,7 +95,7 @@ test('the pedido comes from the model identifier and not from the job name', fun
     // contiene, y devolvía un número que parecía un pedido y no lo era.
     $pedido = pedidoAsignadoHace(0);
 
-    Queue::connection('database')->push(new CancelarPedidoSinConfirmar($pedido));
+    Queue::connection('database')->push(relojDe($pedido));
 
     expect(app(EstadoDeLaCola::class)->pendientes()->first()['pedidoId'])->toBe($pedido->id);
 });
@@ -91,7 +103,7 @@ test('the pedido comes from the model identifier and not from the job name', fun
 test('a pedido whose clock is still in the queue is not reported', function () {
     $pedido = pedidoAsignadoHace(10);
 
-    Queue::connection('database')->push(new CancelarPedidoSinConfirmar($pedido));
+    Queue::connection('database')->push(relojDe($pedido));
 
     expect(app(EstadoDeLaCola::class)->pedidosSinReloj())->toBeEmpty();
 });

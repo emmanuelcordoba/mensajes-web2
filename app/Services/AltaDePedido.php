@@ -122,8 +122,8 @@ class AltaDePedido
             }
         );
 
-        if ($aConfirmar) {
-            AsignacionDeCadete::ponerElRelojDeConfirmacion($pedido);
+        if ($aConfirmar && $cadete !== null) {
+            AsignacionDeCadete::ponerElRelojDeConfirmacion($pedido, $cadete);
         }
 
         return $pedido;

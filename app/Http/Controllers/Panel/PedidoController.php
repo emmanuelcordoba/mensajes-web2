@@ -22,6 +22,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
 
 /**
  * Los pedidos, desde el panel.
@@ -335,6 +336,12 @@ class PedidoController extends Controller
      * Las dos cosas van juntas porque el modal tiene un solo botón. La regla entera —a qué
      * estado va el pedido, quién cobra, quién tiene cinco minutos para confirmar— vive en
      * `AsignacionDeCadete`.
+     *
+     * ⚠️ **El pedido puede dejar de estar disponible mientras el modal está abierto**, y el
+     * servicio lo niega en vez de pisar: otro operador se lo dio a otro móvil, o el cadete
+     * que ya lo tenía tocó «aceptar». Acá eso se cuenta en la pantalla, que es donde el
+     * operador puede hacer algo al respecto —volver a la lista y mirar cómo quedó—. Antes
+     * no había nada que contar porque la escritura no preguntaba.
      */
     public function asignar(AsignarCadeteRequest $request, Pedido $pedido): RedirectResponse
     {
@@ -342,12 +349,16 @@ class PedidoController extends Controller
 
         $cadete = $request->cadete();
 
-        (new AsignacionDeCadete)->guardar(
-            $pedido,
-            $cadete,
-            $request->safe()->except('cadete_id'),
-            $request->user()?->id,
-        );
+        try {
+            (new AsignacionDeCadete)->guardar(
+                $pedido,
+                $cadete,
+                $request->safe()->except('cadete_id'),
+                $request->user()?->id,
+            );
+        } catch (RuntimeException $e) {
+            return back()->with('danger', $e->getMessage());
+        }
 
         // Ya hay a quién darle el papel: la marca cumplió y se saca, imprima o no el
         // navegador que mandó esto. Si no se asignó a nadie, el pedido sigue esperando y

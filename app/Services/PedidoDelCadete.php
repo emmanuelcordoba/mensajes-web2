@@ -70,25 +70,46 @@ class PedidoDelCadete
      * Finalizado o Cancelado volvía a En curso. Repetirlo sobre el propio pedido ya En curso
      * responde igual que la primera vez, sin hacer nada más.
      *
+     * ⚠️ **Y sólo si el pedido sigue siendo suyo.** El dueño lo comprueba el controlador
+     * leyendo, y entre esa lectura y esta escritura el pedido puede haber cambiado de manos
+     * —la oficina se lo dio a otro móvil—. Con la condición puesta sólo en el estado, el
+     * cadete viejo aceptaba un pedido ajeno: quedaba En curso con el `cadete_id` del nuevo y
+     * él en `con-pedido-app` creyendo que lo llevaba. Que el `cadete_id` esté en el WHERE es
+     * lo que vuelve la comprobación una sola cosa con la escritura.
+     *
+     * ⚠️ **Las tres escrituras son una transacción**, como en `finalizar()`: si fallaba
+     * entre el pedido y el cadete quedaba el pedido En curso y el cadete `activo-app`, o sea
+     * figurando libre con un pedido encima, que es justo lo que la oficina no puede ver mal.
+     * Los avisos y el reloj salen después del commit.
+     *
      * @return bool Si de verdad cambió algo. Falso cuando ya estaba aceptado por él mismo.
      */
     public function aceptar(Pedido $pedido, Cadete $cadete): bool
     {
-        $cambio = Pedido::query()
-            ->whereKey($pedido->id)
-            ->where('estado', Pedido::ESTADO_ASIGNADO)
-            ->update(['estado' => Pedido::ESTADO_EN_CURSO]);
+        $cambio = DB::transaction(function () use ($pedido, $cadete): bool {
+            $filas = Pedido::query()
+                ->whereKey($pedido->id)
+                ->where('estado', Pedido::ESTADO_ASIGNADO)
+                ->where('cadete_id', $cadete->id)
+                ->update(['estado' => Pedido::ESTADO_EN_CURSO]);
 
-        $pedido->refresh();
+            $pedido->refresh();
 
-        if ($cambio === 0) {
+            if ($filas === 0) {
+                return false;
+            }
+
+            $cadete->estado = Cadete::ESTADO_CON_PEDIDO_APP;
+            $cadete->save();
+
+            LogEstadoPedido::registrar($pedido, LogEstadoPedido::CADETE_APP, $cadete);
+
+            return true;
+        });
+
+        if (! $cambio) {
             return false;
         }
-
-        $cadete->estado = Cadete::ESTADO_CON_PEDIDO_APP;
-        $cadete->save();
-
-        LogEstadoPedido::registrar($pedido, LogEstadoPedido::CADETE_APP, $cadete);
 
         // ⚠️ El aviso de la hora se programa SÓLO si hay a quién avisarle, como en el
         // sistema viejo: el trabajo no hace ninguna otra cosa, así que encolarlo para un
@@ -109,6 +130,10 @@ class PedidoDelCadete
      * ⚠️ Sólo desde **Asignado**. Antes se podía soltar un pedido En curso o Finalizado, o
      * sea devolver algo ya entregado.
      *
+     * ⚠️ **Y sólo el pedido que sigue siendo suyo**, por lo mismo que `aceptar()`: con la
+     * condición puesta sólo en el estado, el cadete al que ya le habían sacado el pedido lo
+     * soltaba igual, y el que lo tenía desde hacía un minuto se quedaba sin él.
+     *
      * ⚠️ El cadete se captura antes de soltarlo: después de `cadete_id = null` el pedido ya
      * no sabe quién lo tenía, y el registro quiere decir justamente eso.
      */
@@ -117,6 +142,7 @@ class PedidoDelCadete
         $cambio = Pedido::query()
             ->whereKey($pedido->id)
             ->where('estado', Pedido::ESTADO_ASIGNADO)
+            ->where('cadete_id', $cadete->id)
             ->update(['estado' => Pedido::ESTADO_RECHAZADO, 'cadete_id' => null]);
 
         if ($cambio === 0) {

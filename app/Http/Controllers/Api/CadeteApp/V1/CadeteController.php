@@ -156,6 +156,11 @@ class CadeteController extends ControladorDeLaApp
      * mapa no puede distinguir al cadete parado en una esquina del que dejó de mandar hace
      * semanas. Ver `PuntoDelCadete`.
      *
+     * ⚠️ **Y guarda si la posición es simulada**, que el plugin de la app venía informando
+     * en cada punto y acá se tiraba. Es la señal de un cadete que reporta estar en el centro
+     * desde la casa con una app de ubicación falsa. Hoy nada la muestra todavía: primero hay
+     * que juntar el dato para saber de qué tamaño es el problema.
+     *
      * ⚠️ **Es el endpoint más frecuente de todo el sistema, y la respuesta ya no devuelve
      * el cadete.** Devolvía el objeto completo —nombre, apellido, dirección, teléfono y
      * DNI— varias veces por minuto, por los datos móviles del cadete, para que nadie lo
@@ -172,6 +177,12 @@ class CadeteController extends ControladorDeLaApp
 
         $cadete->ubicacion_lat = (float) $datos['lat'];
         $cadete->ubicacion_lon = (float) $datos['lon'];
+        // ⚠️ Se pisa en cada posición, incluso con null: el campo describe LA ÚLTIMA
+        // posición, no al cadete. Dejar el `true` de ayer pegado sería acusar a alguien por
+        // una posición que ya no existe.
+        $cadete->ubicacion_simulada = isset($datos['simulated'])
+            ? (bool) $datos['simulated']
+            : null;
         // `Carbon::now()` y no `now()`: el helper devuelve `CarbonImmutable` —lo pone
         // `AppServiceProvider::configureDefaults()`— y las propiedades de fecha de los
         // modelos están declaradas como `Illuminate\Support\Carbon`. Es lo mismo que hace

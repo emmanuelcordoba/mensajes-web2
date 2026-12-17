@@ -60,6 +60,8 @@ use Illuminate\Support\Facades\DB;
  * @property float|null $ubicacion_lat
  * @property float|null $ubicacion_lon
  * @property Carbon|null $ubicacion_actualizada_en
+ * @property bool|null $ubicacion_simulada ⚠️ NULL es «la app no lo informa»; false, «la
+ *                                         app dice que la posición es real». No son lo mismo.
  * @property string|null $fcm_token
  * @property int|null $orden_cola
  * @property Carbon|null $fecha_inicio
@@ -101,6 +103,7 @@ use Illuminate\Support\Facades\DB;
     'ubicacion_lat',
     'ubicacion_lon',
     'ubicacion_actualizada_en',
+    'ubicacion_simulada',
     'fcm_token',
     'orden_cola',
     'fecha_inicio',
@@ -234,6 +237,7 @@ class Cadete extends Model
             'ubicacion_actualizada_en' => 'datetime',
             'orden_cola' => 'integer',
             'tiene_monto_semanal_personal' => 'boolean',
+            'ubicacion_simulada' => 'boolean',
         ];
     }
 

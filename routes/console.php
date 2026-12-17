@@ -32,3 +32,20 @@ Schedule::command('telescope:prune --hours=720')->daily();
 | el día de la limpieza tenía seis.
 */
 Schedule::command('pedidos:limpiar-sin-terminar --aplicar')->dailyAt('04:30');
+
+/*
+| Los tramos de actividad que nadie cerró.
+|
+| ⚠️ Un tramo abierto dice «el cadete está en la app», y hay 99.093 diciéndolo desde hace
+| años: el fin se escribía en un solo camino —PANEL-17—, ya arreglado, pero lo viejo sigue
+| ahí. Se cierran con duración cero, que es lo que `HistorialDelCadete` ya les asigna, así
+| que la limpieza no le cambia a nadie las horas que viene viendo.
+|
+| ⚠️ **La primera corrida no va a hacer nada**: son decenas de miles y el tope la frena, que
+| es justo para lo que está. Ese atraso se destraba a mano, una vez, con un `--tope` grande.
+| De ahí en más esto junta lo del día.
+|
+| Después del de pedidos y por lo mismo: es una escritura sobre muchas filas y a esa hora no
+| hay nadie trabajando.
+*/
+Schedule::command('actividades:cerrar-abandonadas --aplicar')->dailyAt('04:45');

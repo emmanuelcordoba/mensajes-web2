@@ -3,19 +3,19 @@
 Documento para quien integra su sistema con el nuestro. Con esta API se puede **cotizar un
 viaje**, **dar de alta un pedido** y **consultar su estado**.
 
-Última revisión: 2026-11-28.
+Última revisión: 2026-12-18.
 
 ---
 
 ## 1. Antes de empezar
 
-|                                |                                       |
-| ------------------------------ | ------------------------------------- |
-| **Base**                       | `https://<dominio>/api/clientesapi/`  |
-| **Formato**                    | JSON en la petición y en la respuesta |
-| **Cabecera obligatoria**       | `Content-Type: application/json`      |
-| **Autenticación**              | `Authorization: Bearer <credencial>`  |
-| **Zona horaria de las fechas** | `America/Argentina/Tucuman`           |
+|                                |                                                  |
+| ------------------------------ | ------------------------------------------------ |
+| **Base**                       | `https://mensajescadeteria.com/api/clientesapi/` |
+| **Formato**                    | JSON en la petición y en la respuesta            |
+| **Cabecera obligatoria**       | `Content-Type: application/json`                 |
+| **Autenticación**              | `Authorization: Bearer <credencial>`             |
+| **Zona horaria de las fechas** | `America/Argentina/Tucuman`                      |
 
 > ⚠️ **Mandá siempre `Content-Type: application/json`.** Sin esa cabecera el cuerpo llega vacío
 > y la respuesta es esto, que es desconcertante porque las direcciones **sí** las mandaste:
@@ -491,7 +491,7 @@ Al pasarte recibís **429** con `Retry-After`. Respetalo: reintentar antes sólo
 
 ```bash
 # 1. Cuánto sale
-curl -X POST https://<dominio>/api/clientesapi/pedidos/cotizar \
+curl -X POST https://mensajescadeteria.com/api/clientesapi/pedidos/cotizar \
   -H "Authorization: Bearer 123|abcdef..." \
   -H "Content-Type: application/json" \
   -H "Accept: application/json" \
@@ -503,7 +503,7 @@ curl -X POST https://<dominio>/api/clientesapi/pedidos/cotizar \
   }'
 
 # 2. Darlo de alta, con tu referencia
-curl -X POST https://<dominio>/api/clientesapi/pedidos \
+curl -X POST https://mensajescadeteria.com/api/clientesapi/pedidos \
   -H "Authorization: Bearer 123|abcdef..." \
   -H "Content-Type: application/json" \
   -H "Accept: application/json" \
@@ -519,7 +519,7 @@ curl -X POST https://<dominio>/api/clientesapi/pedidos \
   }'
 
 # 3. Cómo va
-curl https://<dominio>/api/clientesapi/pedidos/referencia/ORD-7781 \
+curl https://mensajescadeteria.com/api/clientesapi/pedidos/referencia/ORD-7781 \
   -H "Authorization: Bearer 123|abcdef..." \
   -H "Accept: application/json"
 ```

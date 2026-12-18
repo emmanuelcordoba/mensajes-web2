@@ -8,10 +8,12 @@ use App\Models\Cliente;
 use App\Models\Rol;
 use App\Models\User;
 use App\Support\InvitacionDeCuenta;
+use App\Support\Momento;
 use App\Support\NumeroBuscado;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -33,15 +35,37 @@ use Inertia\Response;
  */
 class UserController extends Controller
 {
-    public function index(): Response
+    /**
+     * Qué cuentas muestra el filtro. La primera es la que viene puesta.
+     *
+     * @var list<string>
+     */
+    public const ESTADOS = ['activas', 'de_baja', 'todas'];
+
+    public function index(Request $request): Response
     {
         $this->authorize('viewAny', User::class);
 
+        $estado = $request->string('estado')->value();
+
+        // Cualquier otra cosa es «activas»: el filtro viaja en la URL y no hay por qué
+        // contestar un 500 a quien la escribió a mano.
+        if (! in_array($estado, self::ESTADOS, true)) {
+            $estado = self::ESTADOS[0];
+        }
+
         $usuarios = User::query()
             ->with(['rol:id,rol,display_rol', 'clienteAsignado:id,numero,nombre_mostrado'])
+            // ⚠️ Sin esto el listado sólo muestra las activas, y una cuenta dada de baja
+            // no se podía ni encontrar: la única señal era que desaparecía. Son 34 de
+            // las 64 cuentas del panel.
+            ->when($estado === 'de_baja', fn (Builder $q) => $q->onlyTrashed())
+            ->when($estado === 'todas', fn (Builder $q) => $q->withTrashed())
             ->whereHas('rol', fn (Builder $rol) => $rol->whereIn('rol', Rol::DEL_PANEL))
             ->orderBy('name')
             ->paginate(10)
+            // Para que el filtro sobreviva al paginador.
+            ->withQueryString()
             ->through(fn (User $usuario): array => [
                 'id' => $usuario->id,
                 'name' => $usuario->name,
@@ -53,13 +77,28 @@ class UserController extends Controller
                 // Si todavía no eligió su contraseña, y por lo tanto no puede entrar. El
                 // listado lo muestra para que no haya que abrir la cuenta para saberlo.
                 'espera_contrasena' => $usuario->esperaContrasena(),
-                // La misma pregunta que hace el controlador antes de escribir.
-                'puede_editarse' => request()->user()?->can('update', $usuario) ?? false,
-                'puede_borrarse' => request()->user()?->can('delete', $usuario) ?? false,
+                // Cuándo se la dio de baja, o null si está en servicio. Es lo que distingue
+                // las filas cuando el filtro está en «todas».
+                'baja' => Momento::fecha($usuario->deleted_at),
+                /*
+                | Las mismas preguntas que hace el controlador antes de escribir.
+                |
+                | ⚠️ Editar y dar de baja se apagan en una cuenta ya dada de baja, y no es
+                | sólo que no tenga sentido: el binding de `users/{user}/edit` no lleva
+                | `withTrashed()`, así que ese botón llevaría a un 404. Lo único que se
+                | ofrece sobre una baja es restaurarla.
+                */
+                'puede_editarse' => ! $usuario->trashed()
+                    && ($request->user()?->can('update', $usuario) ?? false),
+                'puede_borrarse' => ! $usuario->trashed()
+                    && ($request->user()?->can('delete', $usuario) ?? false),
+                'puede_restaurarse' => $usuario->trashed()
+                    && ($request->user()?->can('restore', $usuario) ?? false),
             ]);
 
         return Inertia::render('users/index', [
             'usuarios' => $usuarios,
+            'filtros' => ['estado' => $estado],
         ]);
     }
 
@@ -171,6 +210,33 @@ class UserController extends Controller
 
         return to_route('panel.users.index')
             ->with('success', 'Cuenta dada de baja.');
+    }
+
+    /**
+     * Volver a poner en servicio una cuenta dada de baja.
+     *
+     * Es la otra mitad de `destroy()`, y hasta ahora no estaba: una cuenta dada de baja por
+     * error sólo volvía desde /admin o a mano en la base. Pide lo mismo que la baja —sólo
+     * un administrador—, porque es la operación inversa.
+     *
+     * ⚠️ La ruta lleva `withTrashed()` o el binding no encuentra nada: por definición la
+     * cuenta está dada de baja.
+     *
+     * ⚠️ Y vuelve al listado filtrado por bajas, no al listado a secas: es de donde se
+     * viene, y después de restaurar una quedan las otras.
+     */
+    public function restaurar(User $user): RedirectResponse
+    {
+        $this->authorize('restore', $user);
+
+        // Una cuenta en servicio no se restaura: `restore()` no haría nada y el mensaje de
+        // éxito mentiría.
+        abort_unless($user->trashed(), 404);
+
+        $user->restore();
+
+        return to_route('panel.users.index', ['estado' => 'de_baja'])
+            ->with('success', 'Cuenta restaurada. '.$user->email.' vuelve a poder entrar.');
     }
 
     /**

@@ -437,6 +437,19 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     ->name('users.invitacion');
                 Route::patch('users/{user}', [UserController::class, 'update'])->name('users.update');
                 Route::delete('users/{user}', [UserController::class, 'destroy'])->name('users.destroy');
+                /*
+                | Volver a poner en servicio una cuenta dada de baja, que es lo único que se
+                | ofrece sobre una.
+                |
+                | ⚠️ `withTrashed()`, o el binding no encuentra nada: por definición la
+                | cuenta está dada de baja. Es la misma advertencia que
+                | `pedidos/{pedido}/restaurar`.
+                |
+                | No choca con `users/{user}`: tiene tres segmentos.
+                */
+                Route::patch('users/{user}/restaurar', [UserController::class, 'restaurar'])
+                    ->withTrashed()
+                    ->name('users.restaurar');
 
                 /*
                 | Los parámetros del negocio. Se leen al cotizar un pedido y al cobrarle

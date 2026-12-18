@@ -496,6 +496,114 @@ test('a shop cannot look up the list of shops either', function () {
         ->getJson('/panel/users/comercios?q=farmacia')
         ->assertForbidden();
 });
+test('a given-up account can be found with the filter, and not without it', function () {
+    // ⚠️ Sin el filtro no se podía encontrar: la baja es lógica, así que la cuenta
+    // desaparecía del listado y la única señal era que ya no estaba. Son 34 de las 64
+    // cuentas del panel.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+    $enServicio = usuarioCon(Rol::EMPLEADO);
+
+    $filas = function (string $url): array {
+        $ids = [];
+
+        $this->actingAs(usuarioCon(Rol::ADMIN))
+            ->get($url)
+            ->assertSuccessful()
+            ->assertInertia(function ($pagina) use (&$ids) {
+                $ids = collect($pagina->toArray()['props']['usuarios']['data'])->pluck('id')->all();
+            });
+
+        return $ids;
+    };
+
+    expect($filas('/panel/users'))
+        ->toContain($enServicio->id)
+        ->not->toContain($deBaja->id);
+
+    expect($filas('/panel/users?estado=de_baja'))
+        ->toContain($deBaja->id)
+        ->not->toContain($enServicio->id);
+
+    expect($filas('/panel/users?estado=todas'))
+        ->toContain($deBaja->id)
+        ->toContain($enServicio->id);
+});
+
+test('a filter nobody asked for falls back to the active ones instead of breaking', function () {
+    // El filtro viaja en la URL: contestar un 500 a quien la escribió a mano sería peor
+    // que mostrarle lo de siempre.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users?estado=cualquier-cosa')
+        ->assertSuccessful()
+        ->assertInertia(fn ($pagina) => $pagina->where('filtros.estado', 'activas'));
+});
+
+test('on a given-up account the only thing offered is restoring it', function () {
+    // ⚠️ Editar tiene que estar apagado, y no sólo porque no tenga sentido: el binding de
+    // `users/{user}/edit` no lleva `withTrashed()`, así que ese botón llevaría a un 404.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users?estado=de_baja')
+        ->assertInertia(function ($pagina) use ($deBaja) {
+            $fila = collect($pagina->toArray()['props']['usuarios']['data'])->firstWhere('id', $deBaja->id);
+
+            expect($fila['puede_restaurarse'])->toBeTrue()
+                ->and($fila['puede_editarse'])->toBeFalse()
+                ->and($fila['puede_borrarse'])->toBeFalse()
+                ->and($fila['baja'])->not->toBeNull();
+        });
+
+    // Y el 404 que el botón apagado evita.
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get("/panel/users/{$deBaja->id}/edit")
+        ->assertNotFound();
+});
+
+test('only an administrator restores an account, and never one that is in service', function () {
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    // Es la operación inversa de la baja, así que pide lo mismo.
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->patch("/panel/users/{$deBaja->id}/restaurar")
+        ->assertForbidden();
+
+    expect($deBaja->refresh()->trashed())->toBeTrue();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$deBaja->id}/restaurar")
+        ->assertRedirect('/panel/users?estado=de_baja');
+
+    expect($deBaja->refresh()->trashed())->toBeFalse();
+
+    // Y una cuenta en servicio no se restaura: `restore()` no haría nada y el mensaje de
+    // éxito mentiría.
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$deBaja->id}/restaurar")
+        ->assertNotFound();
+});
+
+test('an employee sees the given-up accounts but cannot bring any back', function () {
+    // Le sirve para saber por qué alguien no entra; devolverla a circulación no.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->get('/panel/users?estado=de_baja')
+        ->assertSuccessful()
+        ->assertInertia(function ($pagina) use ($deBaja) {
+            $fila = collect($pagina->toArray()['props']['usuarios']['data'])->firstWhere('id', $deBaja->id);
+
+            expect($fila)->not->toBeNull()
+                ->and($fila['puede_restaurarse'])->toBeFalse();
+        });
+});
 
 test('the form is told which roles need a client, so it can draw the field', function () {
     /*

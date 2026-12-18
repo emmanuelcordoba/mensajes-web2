@@ -71,6 +71,28 @@ class Rol extends Model
         self::CLIENTE_API,
     ];
 
+    /**
+     * Los roles que exigen tener un cliente atado a la cuenta.
+     *
+     * Son dos, y por motivos distintos: un comercio `restringido`, para saber **qué
+     * pedidos ve** (PANEL-3), y una integración `cliente_api`, para saber **a quién se le
+     * facturan** los pedidos que carga por la API (API 5/7). Ver `User::clienteAsignado()`.
+     *
+     * ⚠️ **Vive acá porque la misma pregunta la hacen tres lugares y uno la tenía mal.**
+     * El validador del panel, el formulario de /admin y el de /panel preguntaban cada uno
+     * por su cuenta, y el de /panel listaba sólo `restringido`: el campo del cliente no se
+     * dibujaba para una integración, así que el alta se mandaba sin él, el servidor la
+     * rechazaba por obligatorio y el error volvía a un campo que no estaba en la pantalla.
+     * Resultado: se apretaba Guardar y no pasaba nada, sin un solo mensaje. Lo encontró
+     * intentar crear una cuenta de API el 2026-12-18.
+     *
+     * @var list<string>
+     */
+    public const NECESITAN_CLIENTE = [
+        self::RESTRINGIDO,
+        self::CLIENTE_API,
+    ];
+
     /** @return HasMany<User, $this> */
     public function users(): HasMany
     {

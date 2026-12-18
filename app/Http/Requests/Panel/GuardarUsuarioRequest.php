@@ -133,12 +133,14 @@ class GuardarUsuarioRequest extends FormRequest
     /**
      * Si el rol elegido exige tener un cliente atado.
      *
-     * Los dos lo exigen por motivos distintos —ver `rules()`— y la pregunta está una sola
-     * vez para que el formulario, la validación y el guardado no puedan discrepar.
+     * ⚠️ La lista vive en `Rol::NECESITAN_CLIENTE` y no acá: la misma pregunta la hacen
+     * el validador, el formulario de /admin y el de /panel, y cuando cada uno tenía su
+     * copia, la de /panel se quedó corta y el alta de una integración no guardaba nada en
+     * silencio. Ver el docblock de la constante.
      */
     public function necesitaClienteAsignado(): bool
     {
-        return $this->esComercio() || $this->esIntegracion();
+        return in_array($this->rolElegido(), Rol::NECESITAN_CLIENTE, true);
     }
 
     protected function rolElegido(): ?string

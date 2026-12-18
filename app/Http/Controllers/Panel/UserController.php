@@ -220,7 +220,13 @@ class UserController extends Controller
      * decoración: el validador lo rechaza igual —SEC-4—, pero ofrecer una opción que
      * después se niega es el botón que siempre falla.
      *
-     * @return array<int, array{id: int, nombre: string, es_comercio: bool}>
+     * ⚠️ **`necesita_cliente` sale de `Rol::NECESITAN_CLIENTE`, no de una comparación
+     * escrita acá.** Esto decía `$rol->rol === Rol::RESTRINGIDO`, y el formulario dibuja el
+     * campo del cliente según este dato: para una cuenta de integración el campo no existía,
+     * el alta viajaba sin él, el validador la rechazaba por obligatorio y el error volvía a
+     * un campo que no estaba en la pantalla. Se apretaba Guardar y no pasaba nada.
+     *
+     * @return array<int, array{id: int, nombre: string, necesita_cliente: bool, es_integracion: bool}>
      */
     protected function roles(): array
     {
@@ -234,7 +240,11 @@ class UserController extends Controller
             ->map(fn (Rol $rol): array => [
                 'id' => $rol->id,
                 'nombre' => $rol->display_rol,
-                'es_comercio' => $rol->rol === Rol::RESTRINGIDO,
+                'necesita_cliente' => in_array($rol->rol, Rol::NECESITAN_CLIENTE, true),
+                // Para que la etiqueta diga lo que el campo significa en cada rol: qué
+                // pedidos ve un comercio, a quién se le factura una integración. Es la
+                // misma distinción que hace el formulario de /admin.
+                'es_integracion' => $rol->rol === Rol::CLIENTE_API,
             ])
             ->all();
     }

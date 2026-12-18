@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Requests\Panel\GuardarUsuarioRequest;
 use App\Models\Cliente;
 use App\Models\Rol;
 use App\Models\User;
@@ -494,4 +495,76 @@ test('a shop cannot look up the list of shops either', function () {
     $this->actingAs(usuarioCon(Rol::RESTRINGIDO))
         ->getJson('/panel/users/comercios?q=farmacia')
         ->assertForbidden();
+});
+
+test('the form is told which roles need a client, so it can draw the field', function () {
+    /*
+    | ⚠️ **ESTA ES LA FALLA DEL 2026-12-18, Y POR QUÉ LOS OTROS TESTS NO LA VIERON.** Crear
+    | una cuenta de integración desde /panel no hacía nada: se apretaba Guardar y la
+    | pantalla se quedaba en el alta, sin un solo mensaje.
+    |
+    | El validador exige el cliente para `restringido` **y** para `cliente_api`, y hay un
+    | test que lo comprueba. Pero `roles()` marcaba `es_comercio` sólo en `restringido`, y
+    | el formulario dibuja el campo del cliente según ese dato: en una integración el campo
+    | no existía, el POST viajaba sin él, el validador lo rechazaba por obligatorio, y el
+    | error volvía a un campo que no estaba en la pantalla.
+    |
+    | Los tests del alta posteaban directo, así que nunca pasaron por el formulario. Lo que
+    | faltaba comprobar es justamente esto: que el servidor le diga al formulario lo mismo
+    | que el validador va a exigir.
+    */
+    // ⚠️ En la base de tests los roles no existen hasta que alguien los crea:
+    // `usuarioCon()` crea el suyo y nada más. Sin esto la lista llega con un solo rol y el
+    // test pasa o falla por una razón que no es la suya.
+    foreach (Rol::DEL_PANEL as $delPanel) {
+        idDelRolDelPanel($delPanel);
+    }
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users/create')
+        ->assertSuccessful()
+        ->assertInertia(function ($pagina) {
+            $roles = collect($pagina->toArray()['props']['roles']);
+
+            $necesitan = $roles->where('necesita_cliente', true)->pluck('nombre');
+
+            // Los dos, y sólo los dos: es `Rol::NECESITAN_CLIENTE`.
+            expect($necesitan)->toHaveCount(2);
+
+            $integracion = $roles->firstWhere('nombre', ucfirst(Rol::CLIENTE_API));
+
+            expect($integracion['necesita_cliente'])->toBeTrue()
+                // Y que se sepa cuál es, porque la etiqueta del campo cambia: para un
+                // comercio es qué pedidos ve, para una integración a quién se le factura.
+                ->and($integracion['es_integracion'])->toBeTrue();
+        });
+});
+
+test('every role the panel offers agrees with what the validator will demand', function () {
+    // Una regla, tres lectores: el validador, el formulario de /admin y el de /panel. Si se
+    // vuelven a separar, esto falla antes de que alguien aprete Guardar en vano.
+    // ⚠️ En la base de tests los roles no existen hasta que alguien los crea:
+    // `usuarioCon()` crea el suyo y nada más. Sin esto la lista llega con un solo rol y el
+    // test pasa o falla por una razón que no es la suya.
+    foreach (Rol::DEL_PANEL as $delPanel) {
+        idDelRolDelPanel($delPanel);
+    }
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users/create')
+        ->assertSuccessful()
+        ->assertInertia(function ($pagina) {
+            foreach ($pagina->toArray()['props']['roles'] as $rol) {
+                $exigido = GuardarUsuarioRequest::create(
+                    '/panel/users',
+                    'POST',
+                    ['rol_id' => $rol['id']],
+                )->necesitaClienteAsignado();
+
+                expect($rol['necesita_cliente'])->toBe(
+                    $exigido,
+                    'El rol '.$rol['nombre'].' no dice lo mismo en el formulario y en el validador.',
+                );
+            }
+        });
 });

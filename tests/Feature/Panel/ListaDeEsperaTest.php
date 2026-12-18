@@ -354,7 +354,7 @@ test('the clock cancels an order that was never confirmed, and leaves the rest a
     $cadete = unCadeteParaAsignar(Cadete::ESTADO_ACTIVO_APP);
     $sinConfirmar->cadete()->associate($cadete)->save();
 
-    (new CancelarPedidoSinConfirmar($sinConfirmar))->handle();
+    (new CancelarPedidoSinConfirmar($sinConfirmar, $cadete->id))->handle();
 
     expect($sinConfirmar->fresh()->estado)->toBe(Pedido::ESTADO_CANCELADO)
         ->and($sinConfirmar->fresh()->cadete_id)->toBeNull();
@@ -364,7 +364,7 @@ test('the clock cancels an order that was never confirmed, and leaves the rest a
     $aceptado = unPedidoEnEspera(Pedido::ESTADO_EN_CURSO);
     $aceptado->cadete()->associate($cadete)->save();
 
-    (new CancelarPedidoSinConfirmar($aceptado))->handle();
+    (new CancelarPedidoSinConfirmar($aceptado, $cadete->id))->handle();
 
     expect($aceptado->fresh()->estado)->toBe(Pedido::ESTADO_EN_CURSO)
         ->and($aceptado->fresh()->cadete_id)->toBe($cadete->id);

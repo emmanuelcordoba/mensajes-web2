@@ -358,6 +358,67 @@ test('a location outside the world is refused', function () {
     expect($cadete->fresh()->ubicacion_lat)->toBeNull();
 });
 
+test('the location says whether the phone faked it', function () {
+    // ⚠️ El plugin de la app ya entrega esto en cada posición —`isFromMockProvider()` de
+    // Android— y hasta ahora se tiraba. Es la señal del cadete que reporta estar en el
+    // centro desde la casa con una app de ubicación simulada.
+    $cadete = unCadeteDeLaApp();
+
+    $this->actingAs($cadete->user, 'sanctum')
+        ->postJson('/api/actualizarubicacion', [
+            'lat' => -26.8241,
+            'lon' => -65.2226,
+            'simulated' => true,
+        ])
+        ->assertOk();
+
+    expect($cadete->fresh()->ubicacion_simulada)->toBeTrue();
+});
+
+test('a phone that does not report it leaves the field unknown and is not refused', function () {
+    // ⚠️ Las dos mitades de lo mismo: el día que esto se despliegue NINGÚN teléfono lo
+    // manda. Si fuera obligatorio, se rechazaría la posición de todos los cadetes en la
+    // calle; y si el que no lo manda quedara en `false`, un teléfono viejo estaría
+    // afirmando algo que no dijo.
+    $cadete = unCadeteDeLaApp();
+
+    $this->actingAs($cadete->user, 'sanctum')
+        ->postJson('/api/actualizarubicacion', ['lat' => -26.8241, 'lon' => -65.2226])
+        ->assertOk();
+
+    expect($cadete->fresh()->ubicacion_simulada)->toBeNull();
+});
+
+test('the flag describes the last position, not the cadete', function () {
+    // Una posición simulada ayer no vuelve sospechosa la de hoy: el campo se pisa con cada
+    // punto. Dejar el `true` pegado sería acusar a alguien por algo que ya no está.
+    $cadete = unCadeteDeLaApp();
+
+    $this->actingAs($cadete->user, 'sanctum')
+        ->postJson('/api/actualizarubicacion', ['lat' => -26.82, 'lon' => -65.22, 'simulated' => true])
+        ->assertOk();
+
+    $this->actingAs($cadete->user, 'sanctum')
+        ->postJson('/api/actualizarubicacion', ['lat' => -26.83, 'lon' => -65.23, 'simulated' => false])
+        ->assertOk();
+
+    expect($cadete->fresh()->ubicacion_simulada)->toBeFalse();
+});
+
+test('something that is not a yes or a no is refused', function () {
+    $cadete = unCadeteDeLaApp();
+
+    $this->actingAs($cadete->user, 'sanctum')
+        ->postJson('/api/actualizarubicacion', [
+            'lat' => -26.82,
+            'lon' => -65.22,
+            'simulated' => 'puede ser',
+        ])
+        ->assertStatus(422);
+
+    expect($cadete->fresh()->ubicacion_lat)->toBeNull();
+});
+
 test('the location is accepted as a form too, like the old one', function () {
     $cadete = unCadeteDeLaApp();
 

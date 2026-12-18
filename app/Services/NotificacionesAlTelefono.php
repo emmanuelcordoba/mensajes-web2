@@ -81,24 +81,34 @@ class NotificacionesAlTelefono
         );
     }
 
-    // ---------------------------------------------------------------- al cliente
+    /*
+    |------------------------------------------------------------------ al cliente
+    |
+    | ⚠️ **Los tres llevan el id del pedido adentro**, para que tocar la notificación abra
+    | ese pedido. Sin eso el aviso dice «Su pedido fue cotizado» y abre la app en la
+    | pantalla donde estaba, que es donde el cliente ya estaba mirando. Va en `datos` y no
+    | en el `type`: ver `EnviarNotificacion`, que explica por qué son dos cosas distintas.
+    |
+    | El id se pide aparte y no se saca de un `Pedido`, porque el que avisa ya lo tiene y
+    | pasar el modelo le daría a este servicio una dependencia que no necesita.
+    */
 
     /** Le pusieron precio al pedido que cargó desde la app. */
-    public static function pedidoCotizado(?string $token): void
+    public static function pedidoCotizado(?string $token, int $pedidoId): void
     {
-        self::mandar($token, 'Pedido actualizado', 'Su pedido fue cotizado.', 'pedido-actualizado');
+        self::mandar($token, 'Pedido actualizado', 'Su pedido fue cotizado.', 'pedido-actualizado', $pedidoId);
     }
 
     /** El cadete lo aceptó y salió. */
-    public static function pedidoEnCamino(?string $token): void
+    public static function pedidoEnCamino(?string $token, int $pedidoId): void
     {
-        self::mandar($token, 'Pedido actualizado', 'Su pedido está en camino.', 'pedido-actualizado');
+        self::mandar($token, 'Pedido actualizado', 'Su pedido está en camino.', 'pedido-actualizado', $pedidoId);
     }
 
     /** Y lo entregó. */
-    public static function pedidoFinalizado(?string $token): void
+    public static function pedidoFinalizado(?string $token, int $pedidoId): void
     {
-        self::mandar($token, 'Pedido finalizado', 'Su pedido fue realizado.', 'pedido-finalizado');
+        self::mandar($token, 'Pedido finalizado', 'Su pedido fue realizado.', 'pedido-finalizado', $pedidoId);
     }
 
     // ----------------------------------------------------------------------------
@@ -111,13 +121,23 @@ class NotificacionesAlTelefono
      * decisión—. Un aviso de algo que después no se guardó es una mentira que ya está en el
      * teléfono de alguien. El sistema viejo no tiene transacciones en esos caminos, así que
      * allá la pregunta no existía. Fuera de una transacción esto encola igual, en el acto.
+     *
+     * @param  int|null  $pedidoId  El pedido del que habla el aviso, cuando habla de uno. Viaja
+     *                              como texto, que es lo único que FCM lleva en `data`.
      */
-    protected static function mandar(?string $token, string $titulo, string $cuerpo, ?string $tipo = null): void
-    {
+    protected static function mandar(
+        ?string $token,
+        string $titulo,
+        string $cuerpo,
+        ?string $tipo = null,
+        ?int $pedidoId = null,
+    ): void {
         if ($token === null || trim($token) === '') {
             return;
         }
 
-        EnviarNotificacion::dispatch($token, $titulo, $cuerpo, $tipo)->afterCommit();
+        $datos = $pedidoId !== null ? ['pedido' => (string) $pedidoId] : [];
+
+        EnviarNotificacion::dispatch($token, $titulo, $cuerpo, $tipo, $datos)->afterCommit();
     }
 }

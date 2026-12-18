@@ -255,7 +255,7 @@ test('the cadete who lost the order is told why', function () {
     $cadete = unCadeteConTelefono();
     $pedido = Pedido::factory()->create(['estado' => Pedido::ESTADO_ASIGNADO, 'cadete_id' => $cadete->id]);
 
-    (new CancelarPedidoSinConfirmar($pedido))->handle();
+    (new CancelarPedidoSinConfirmar($pedido, $cadete->id))->handle();
 
     expect(avisosEncolados())->toBe(['Pedido perdido por no haberlo confirmado en un lapso de 5 minutos.'])
         ->and($pedido->fresh()->estado)->toBe(Pedido::ESTADO_CANCELADO);
@@ -265,7 +265,7 @@ test('an order the cadete did take tells nobody', function () {
     $cadete = unCadeteConTelefono();
     $pedido = Pedido::factory()->create(['estado' => Pedido::ESTADO_EN_CURSO, 'cadete_id' => $cadete->id]);
 
-    (new CancelarPedidoSinConfirmar($pedido))->handle();
+    (new CancelarPedidoSinConfirmar($pedido, $cadete->id))->handle();
 
     Queue::assertNotPushed(EnviarNotificacion::class);
 });

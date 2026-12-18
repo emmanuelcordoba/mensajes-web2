@@ -186,3 +186,49 @@ test('un adicional de cero no acota nada', function () {
 
     expect(Cotizador::garantiaMaxima())->toBe(Monto::maximo());
 });
+
+/*
+| El desglose: de qué está hecho ese precio.
+|
+| Existe para que la app pueda poner «suma $630» al lado del interruptor del retorno. Lo que
+| hace falta fijar no es la aritmética —ya está arriba— sino que las partes CIERREN con el
+| total, porque un desglose que no suma el precio que se cobra es un reclamo.
+*/
+
+test('las tres partes suman exacto el total, en los veinte viajes', function (int $metros, bool $retorno, ?string $garantia, string $esperado) {
+    $desglose = (new Cotizador)->desglose($metros, $retorno, $garantia);
+
+    // El retorno se informa siempre, pero sólo suma si se pidió.
+    $suma = bcadd($desglose['base'], $retorno ? $desglose['retorno'] : '0', 2);
+
+    expect(bcadd($suma, $desglose['garantia'], 2))->toBe($esperado);
+})->with('viajes');
+
+test('el retorno se cotiza aunque no se haya pedido', function () {
+    // ⚠️ Es el punto del campo: la app muestra cuánto costaría ANTES de que lo prendan.
+    $cotizador = new Cotizador;
+
+    expect($cotizador->desglose(7000, false)['retorno'])->toBe('630.00')
+        ->and($cotizador->desglose(7000, true)['retorno'])->toBe('630.00');
+});
+
+test('el porcentaje del retorno cambia a los cinco kilómetros', function () {
+    // 5% sobre 3.600 contra 9% sobre 5.000. Por esto el número no puede ser una constante
+    // en el teléfono.
+    $cotizador = new Cotizador;
+
+    expect($cotizador->desglose(4999)['retorno'])->toBe('180.00')
+        ->and($cotizador->desglose(5000)['retorno'])->toBe('450.00');
+});
+
+test('la garantía vale lo mismo con retorno y sin retorno', function () {
+    // La garantía se suma al final, después del porcentaje: no se multiplica por el retorno.
+    $cotizador = new Cotizador;
+
+    expect($cotizador->desglose(7000, false, '50000')['garantia'])->toBe('450.00')
+        ->and($cotizador->desglose(7000, true, '50000')['garantia'])->toBe('450.00');
+});
+
+test('sin garantía la garantía no suma nada', function () {
+    expect((new Cotizador)->desglose(7000, true)['garantia'])->toBe('0.00');
+});

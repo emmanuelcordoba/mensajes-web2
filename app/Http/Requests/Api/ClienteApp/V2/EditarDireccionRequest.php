@@ -28,7 +28,7 @@ class EditarDireccionRequest extends PeticionDeLaApp
     {
         return [
             'etiqueta' => ['sometimes', 'nullable', 'string', 'max:30'],
-            'depto' => ['sometimes', 'nullable', 'string', 'max:10'],
+            'depto' => ['sometimes', 'nullable', 'string', 'max:50'],
         ];
     }
 

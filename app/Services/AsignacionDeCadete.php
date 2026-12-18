@@ -148,8 +148,8 @@ class AsignacionDeCadete
             return $this->darleElPedido($pedido, $cadete, $userId);
         });
 
-        if ($aConfirmar) {
-            self::ponerElRelojDeConfirmacion($pedido);
+        if ($aConfirmar && $cadete !== null) {
+            self::ponerElRelojDeConfirmacion($pedido, $cadete);
         }
     }
 
@@ -192,7 +192,7 @@ class AsignacionDeCadete
             $cadete->save();
         }
 
-        $pedido->save();
+        $this->guardarloSiSigueEsperando($pedido);
         LogEstadoPedido::registrar($pedido, LogEstadoPedido::WEB, userId: $userId);
 
         // ⚠️ Se le avisa SIEMPRE, no sólo al que está en la app. Es lo que hace el sistema
@@ -214,10 +214,66 @@ class AsignacionDeCadete
         return $enLaApp;
     }
 
-    /** El reloj que cancela el pedido si el cadete de la app no lo confirma. */
-    public static function ponerElRelojDeConfirmacion(Pedido $pedido): void
+    /**
+     * Escribe el pedido, pero sólo si sigue esperando cadete.
+     *
+     * ⚠️ **Antes era un `save()` a secas, y eso es lo que dejaba pisar una asignación.**
+     * Esta pantalla lee la lista de espera, el operador tarda lo que tarda en completar el
+     * modal, y entretanto el pedido puede haber cambiado de manos: otro operador se lo dio
+     * a otro móvil, o el cadete al que ya se le había dado tocó «aceptar». El `save()` no
+     * preguntaba nada y escribía igual, así que el segundo en apretar le sacaba el pedido
+     * al primero —que se queda con el aviso en el teléfono y, si lo había aceptado, en
+     * `con-pedido-app` sin pedido—. Con un id a mano se le podía dar un cadete incluso a un
+     * pedido ya **Finalizado**, que volvía a Asignado después de cobrado.
+     *
+     * La condición son los estados de la cola, los mismos que la pantalla ofrece: ver
+     * `Pedido::ESTADOS_ESPERANDO_CADETE`. Si no cambió ninguna fila, el pedido ya no está
+     * para asignar y se corta con el motivo, en vez de pisar.
+     *
+     * ⚠️ **El pedido recién cargado se guarda sin condición**: todavía no existe la fila,
+     * así que no hay con quién competir por ella. Es el camino del alta de Inicio.
+     *
+     * @throws RuntimeException Si el pedido ya no espera cadete.
+     */
+    protected function guardarloSiSigueEsperando(Pedido $pedido): void
     {
-        CancelarPedidoSinConfirmar::dispatch($pedido)
+        if (! $pedido->exists) {
+            $pedido->save();
+
+            return;
+        }
+
+        // Lo mismo que escribiría `save()`: lo que cambió, y la marca de tiempo.
+        $pedido->updated_at = $pedido->freshTimestamp();
+        $cambios = $pedido->getDirty();
+
+        $filas = Pedido::query()
+            ->whereKey($pedido->id)
+            ->whereIn('estado', Pedido::ESTADOS_ESPERANDO_CADETE)
+            ->update($cambios);
+
+        if ($filas === 0) {
+            throw new RuntimeException(
+                'El pedido '.$pedido->numero.' ya no está esperando cadete: mientras se'
+                .' completaba el modal se lo asignaron a otro móvil o cambió de estado.'
+                .' Volvé a la lista de espera y fijate cómo quedó.'
+            );
+        }
+
+        // La fila quedó como el modelo, así que lo escrito deja de contar como pendiente.
+        $pedido->syncOriginal();
+    }
+
+    /**
+     * El reloj que cancela el pedido si el cadete de la app no lo confirma.
+     *
+     * ⚠️ **Lleva a quién se le dio el pedido, y no sólo el pedido.** Ver
+     * `CancelarPedidoSinConfirmar`: un reloj que sólo mira el estado cancela la asignación
+     * del que vino después.
+     */
+    public static function ponerElRelojDeConfirmacion(Pedido $pedido, Cadete $cadete): void
+    {
+        CancelarPedidoSinConfirmar::dispatch($pedido, $cadete->id)
             ->delay(now()->addMinutes(self::MINUTOS_PARA_CONFIRMAR));
     }
 
@@ -248,7 +304,7 @@ class AsignacionDeCadete
         // es nullable —`Cliente` usa SoftDeletes— y el sistema viejo hace
         // `$pedido->cliente->fcm_token` sin mirar, que es un 500 cuando el comercio está
         // dado de baja.
-        NotificacionesAlTelefono::pedidoCotizado(self::tokenDelCliente($pedido));
+        NotificacionesAlTelefono::pedidoCotizado(self::tokenDelCliente($pedido), $pedido->id);
     }
 
     /**

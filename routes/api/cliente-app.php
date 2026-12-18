@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\ClienteApp\V1\VerificacionController;
 use App\Http\Controllers\Api\ClienteApp\V2\ConfiguracionController;
 use App\Http\Controllers\Api\ClienteApp\V2\DireccionController;
 use App\Http\Controllers\Api\ClienteApp\V2\PedidoController as PedidoControllerV2;
+use App\Http\Controllers\Api\ClienteApp\V2\SeguimientoController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -130,8 +131,39 @@ Route::prefix('v2/clientesapp')->middleware(['auth:sanctum', 'rol:cliente_app'])
 
     Route::get('pedidos/cotizar', [PedidoControllerV2::class, 'cotizar'])
         ->name('api.cliente-app.v2.pedidos.cotizar');
+
+    /*
+    | Los que esperan que el cliente conteste: con esto la app avisa en la pantalla de inicio
+    | y pone el punto en la pestaña.
+    |
+    | ⚠️ Endpoint propio, por lo mismo que `configuracion`: esto cambia cuando la central
+    | cotiza y el carrusel de `getinicio` casi nunca. Y va en la V2 porque es nuevo: ningún
+    | teléfono publicado lo pide.
+    */
+    Route::get('pedidos/a-responder', [PedidoControllerV2::class, 'aResponder'])
+        ->name('api.cliente-app.v2.pedidos.a-responder');
+
     Route::post('pedidos', [PedidoControllerV2::class, 'store'])
         ->name('api.cliente-app.v2.pedidos.store');
+
+    /*
+    | Dónde está el cadete que lleva un pedido, mientras lo lleva.
+    |
+    | ⚠️ **Va DESPUÉS de `pedidos/cotizar` y `pedidos/a-responder`**, que son las dos URL
+    | fijas que empiezan igual, y con `whereNumber` encima: sin eso, el día que se agregue
+    | otra palabra ahí adelante, este comodín se la come.
+    |
+    | ⚠️ **Es un endpoint aparte del detalle y no un campo suyo**, porque el detalle se pide
+    | una vez al abrir la pantalla y esto se repregunta cada pocos segundos mientras el
+    | cliente la mira. Ver `SeguimientoController`.
+    |
+    | ⚠️ **Y va en la V2 aunque el detalle esté en la V1**: la carpeta dice qué contrato
+    | implementa el código, y ningún teléfono publicado pide esto. La app vieja sigue
+    | pidiendo el detalle a la V1 sin enterarse.
+    */
+    Route::get('pedidos/{pedido}/seguimiento', SeguimientoController::class)
+        ->whereNumber('pedido')
+        ->name('api.cliente-app.v2.pedidos.seguimiento');
 
     Route::get('direcciones', [DireccionController::class, 'index'])
         ->name('api.cliente-app.v2.direcciones.index');

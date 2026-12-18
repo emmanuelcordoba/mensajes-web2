@@ -67,6 +67,14 @@ const RESPIRO = 300;
  * el destino elige una sugerencia de la dirección. El panel viejo cierra las dos listas en
  * el `focusout` por este mismo motivo. La espera es para que el clic sobre una opción llegue
  * antes de que la opción desaparezca.
+ *
+ * ⚠️ **Y cerrar NO es vaciar el arreglo de resultados.** Vaciarlo era lo que hacían los dos
+ * campos, y se volvía a llenar solo: la búsqueda que ya estaba en vuelo cuando el cursor se
+ * fue contesta después, escribe sus resultados, y la lista reaparece sobre un campo que ya
+ * nadie está usando —y ahí se quedaba, porque el `blur` que la cerraba ya pasó—. Por eso
+ * cada lista tiene además un `listaAbierta`, que el `blur` baja y ninguna respuesta tardía
+ * puede volver a subir. Es lo que se veía en el panel: la lista de clientes abierta encima
+ * de la de direcciones, las dos a la vez.
  */
 const SE_CIERRA_EN = 400;
 
@@ -585,6 +593,9 @@ function ElComercio({
     const [buscando, setBuscando] = useState(false);
     const escribiendo = useRef(false);
 
+    /** Si la lista se puede mostrar. Ver `SE_CIERRA_EN`. */
+    const [listaAbierta, setListaAbierta] = useState(false);
+
     useEffect(() => {
         if (!escribiendo.current || nombre.trim() === '') {
             setEncontrados([]);
@@ -627,6 +638,7 @@ function ElComercio({
 
                 if (exacto !== undefined) {
                     escribiendo.current = false;
+                    setListaAbierta(false);
                     ponerElComercio(exacto);
                 }
             })
@@ -635,6 +647,7 @@ function ElComercio({
 
     const elegir = (elegido: Comercio) => {
         escribiendo.current = false;
+        setListaAbierta(false);
         setEncontrados([]);
         ponerElComercio(elegido);
     };
@@ -665,17 +678,23 @@ function ElComercio({
                     maxLength={255}
                     onChange={(e) => {
                         escribiendo.current = true;
+                        setListaAbierta(true);
                         setNombre(e.target.value);
                     }}
-                    onBlur={() =>
-                        setTimeout(() => setEncontrados([]), SE_CIERRA_EN)
-                    }
+                    onBlur={() => {
+                        escribiendo.current = false;
+                        setTimeout(() => {
+                            setListaAbierta(false);
+                            setEncontrados([]);
+                        }, SE_CIERRA_EN);
+                    }}
                     autoComplete="off"
                 />
                 <InputError message={errors.cliente} />
 
                 {/* Que no haya resultados es información: si no, el campo parece colgado. */}
                 {nombre.trim() !== '' &&
+                    listaAbierta &&
                     escribiendo.current &&
                     !buscando &&
                     encontrados.length === 0 && (
@@ -685,7 +704,7 @@ function ElComercio({
                         </span>
                     )}
 
-                {encontrados.length > 0 && (
+                {listaAbierta && encontrados.length > 0 && (
                     <ul className="bg-popover absolute top-full right-0 left-0 z-20 mt-1 max-h-64 divide-y overflow-y-auto rounded-md border shadow-md">
                         {encontrados.map((elegible) => (
                             <li key={elegible.id}>
@@ -742,6 +761,9 @@ function DireccionConLugar({
 }) {
     const [predicciones, setPredicciones] = useState<Prediccion[]>([]);
     const escribiendo = useRef(false);
+
+    /** Si la lista se puede mostrar. Ver `SE_CIERRA_EN`. */
+    const [listaAbierta, setListaAbierta] = useState(false);
 
     useEffect(() => {
         if (!conGoogle || api === undefined || !escribiendo.current) {
@@ -806,6 +828,7 @@ function DireccionConLugar({
                 }
 
                 escribiendo.current = false;
+                setListaAbierta(false);
                 setPredicciones([]);
                 setValor(comoSeEscribe(lugarElegido.address_components));
                 setLugar(prediccion.place_id);
@@ -833,6 +856,7 @@ function DireccionConLugar({
                 autoComplete="off"
                 onChange={(e) => {
                     escribiendo.current = true;
+                    setListaAbierta(true);
                     setValor(e.target.value);
                     // Lo escrito a mano ya no es el lugar que había elegido.
                     setLugar(null);
@@ -846,12 +870,15 @@ function DireccionConLugar({
                 }}
                 onBlur={() => {
                     escribiendo.current = false;
-                    setTimeout(() => setPredicciones([]), SE_CIERRA_EN);
+                    setTimeout(() => {
+                        setListaAbierta(false);
+                        setPredicciones([]);
+                    }, SE_CIERRA_EN);
                 }}
             />
             <InputError message={error} />
 
-            {predicciones.length > 0 && (
+            {listaAbierta && predicciones.length > 0 && (
                 <ul className="bg-popover absolute top-full right-0 left-0 z-20 mt-1 max-h-64 divide-y overflow-y-auto rounded-md border shadow-md">
                     {predicciones.map((prediccion) => (
                         <li key={prediccion.place_id}>

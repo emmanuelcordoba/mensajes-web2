@@ -16,16 +16,32 @@ use App\Models\Cadete;
  * y el detalle de un cadete de la cola, en Inicio— y las dos tienen que estar de acuerdo.
  * Antes cada controlador armaba el arreglo por su cuenta, con los mismos cinco campos
  * escritos dos veces.
+ *
+ * ⚠️ **Y desde el seguimiento son tres pantallas, una de ellas de un cliente.** La app de
+ * clientes muestra dónde está el cadete mientras lleva su pedido, y cuenta los minutos con
+ * este mismo corte: ver `SeguimientoDelPedido`, que usa `minutosDesdeLaUltima()` y
+ * `MINUTOS_PARA_QUEDAR_VIEJA` pero arma su propia respuesta, porque de este arreglo no puede
+ * viajarle ni el móvil ni el vehículo.
  */
 class PuntoDelCadete
 {
     /**
      * A partir de cuántos minutos sin novedades la posición se considera vieja.
      *
-     * ⚠️ Diez es holgado a propósito. La app manda cuando el cadete se mueve 50 metros
-     * —`distanceFilter` en `backgroundgeolocation.service.ts`— y **no tiene latido**, así
-     * que un cadete esperando en una esquina no manda nada sin estar roto. El día que la
-     * app mande cada tantos minutos aunque no se mueva, esto puede bajar.
+     * ⚠️ **La app ya tiene latido, y por eso este número ahora quiere decir algo.** Manda
+     * cada 20 metros o cada 3 minutos, lo que pase primero —`distanceFilter` y `LATIDO_MS`
+     * en `backgroundgeolocation.service.ts`—, así que un cadete parado en una esquina sigue
+     * diciendo «sigo acá». Diez minutos son tres latidos perdidos: cuando se pasa de acá, el
+     * teléfono dejó de hablar.
+     *
+     * ⚠️ El comentario que estaba decía 50 metros y «no tiene latido», que era cierto cuando
+     * se escribió. Mientras lo fue, este corte no distinguía al cadete quieto del teléfono
+     * roto, y por eso era holgado; hoy podría bajar, y lo que lo sostiene en diez es que el
+     * latido tarda hasta un minuto más en caer —mira el reloj cada minuto— y que la app vieja
+     * sigue publicada en teléfonos que no actualizaron.
+     *
+     * ⚠️ Y lo mira además el seguimiento que ve el cliente, no sólo el panel: bajarlo le
+     * cambia el cartel a la app de clientes. Ver `SeguimientoDelPedido`.
      */
     public const MINUTOS_PARA_QUEDAR_VIEJA = 10;
 

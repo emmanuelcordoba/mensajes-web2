@@ -166,6 +166,26 @@ class Pedido extends Model
         self::ESTADO_EN_CURSO,
     ];
 
+    /**
+     * Los estados desde los que un pedido espera cadete: la cola del panel.
+     *
+     * ⚠️ **Es la misma lista con la que se decide a qué pedido se le puede dar un
+     * cadete**, y por eso es una constante y no un literal adentro del scope. La cola
+     * es lo que la pantalla ofrece y esto es lo que la escritura acepta: si las dos
+     * listas se separan, el panel ofrece una fila que después el servicio rechaza, o
+     * —peor— acepta asignar algo que la cola no muestra. Ver
+     * `AsignacionDeCadete::darleElPedido()`.
+     *
+     * ⚠️ `Cotizado` queda afuera: ese pedido espera que el cliente acepte el precio,
+     * no que aparezca un cadete.
+     */
+    public const ESTADOS_ESPERANDO_CADETE = [
+        self::ESTADO_CANCELADO,
+        self::ESTADO_RECHAZADO,
+        self::ESTADO_SIN_ASIGNAR,
+        self::ESTADO_ACEPTADO,
+    ];
+
     /** Los que ya no esperan a nadie, y en la cola del panel van arriba. */
     private const ESTADOS_RESUELTOS = [
         self::ESTADO_CANCELADO,
@@ -457,12 +477,7 @@ class Pedido extends Model
     public function scopeEsperandoCadete(Builder $query): Builder
     {
         return $query
-            ->whereIn('estado', [
-                self::ESTADO_CANCELADO,
-                self::ESTADO_RECHAZADO,
-                self::ESTADO_SIN_ASIGNAR,
-                self::ESTADO_ACEPTADO,
-            ])
+            ->whereIn('estado', self::ESTADOS_ESPERANDO_CADETE)
             ->orderByRaw(
                 'CASE WHEN estado IN (?, ?) THEN 0 ELSE 1 END',
                 self::ESTADOS_RESUELTOS,

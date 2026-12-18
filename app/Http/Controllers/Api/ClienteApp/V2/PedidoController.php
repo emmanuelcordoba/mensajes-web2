@@ -11,6 +11,7 @@ use App\Models\Pedido;
 use App\Services\Cotizador;
 use App\Services\PedidoDelClienteApp;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
  * Cargar un pedido y cotizarlo. Es lo único que vive en la V2.
@@ -42,13 +43,13 @@ class PedidoController extends ControladorDeLaApp
     {
         self::elCliente($request);
 
-        $garantia = $request->input('envia_dinero_monto');
+        $montoCrudo = $request->input('envia_dinero_monto');
+        $garantia = is_numeric($montoCrudo) ? (string) $montoCrudo : null;
 
-        $costo = $cotizador->cotizar(
-            $request->integer('distancia'),
-            $request->boolean('retorno_origen'),
-            is_numeric($garantia) ? (string) $garantia : null,
-        );
+        $metros = $request->integer('distancia');
+        $retorno = $request->boolean('retorno_origen');
+
+        $costo = $cotizador->cotizar($metros, $retorno, $garantia);
 
         return response()->json([
             'ok' => true,
@@ -58,6 +59,15 @@ class PedidoController extends ControladorDeLaApp
             'costo' => Pedido::montoParaMostrar($costo),
             // Y esto es texto o null, también declarado. Es un cartel que la oficina edita.
             'tiempo_de_demora' => Configuracion::valor('TIEMPO_DE_DEMORA'),
+
+            // ⚠️ De qué está hecho ese precio, para que la app pueda poner «suma $1.800» al
+            // lado del interruptor del retorno en vez de dejar que lo elijan a ciegas. Las
+            // tres partes suman exacto el `costo`; el porqué, y por qué esto no se calcula en
+            // el teléfono, están en `Cotizador::desglose()`.
+            'desglose' => array_map(
+                Pedido::montoParaMostrar(...),
+                $cotizador->desglose($metros, $retorno, $garantia),
+            ),
         ]);
     }
 
@@ -79,6 +89,35 @@ class PedidoController extends ControladorDeLaApp
         return response()->json([
             'ok' => true,
             'pedido' => new PedidoDelCliente($pedido),
+        ]);
+    }
+
+    /**
+     * Los pedidos que están esperando que el cliente conteste.
+     *
+     * Con esto la app avisa en la pantalla de inicio y pone el punto en la pestaña de
+     * Pedidos. Antes el cliente se enteraba de que le habían cotizado sólo si entraba a la
+     * pestaña y refrescaba: la notificación push llega, pero con la app abierta Android no la
+     * dibuja y la app no hacía nada con ella.
+     *
+     * ⚠️ **Es un GET que la app pide seguido** —al abrir, al volver del fondo y cuando llega
+     * una notificación—, así que devuelve lo mínimo y acotado: ver
+     * `PedidoDelClienteApp::aResponder()`.
+     *
+     * ⚠️ **`cuantos` sale de contar lo que se devuelve**, que es lo que la pantalla dibuja. No
+     * es un `COUNT` aparte: con el tope de 20 los dos números coinciden salvo en un cliente
+     * que tuviera 21 cotizaciones sin contestar, y ahí «20» y «más de 20» dicen lo mismo.
+     */
+    public function aResponder(Request $request, PedidoDelClienteApp $pedidos): JsonResponse
+    {
+        $cliente = self::elCliente($request);
+
+        $suyos = $pedidos->aResponder($cliente);
+
+        return response()->json([
+            'ok' => true,
+            'cuantos' => $suyos->count(),
+            'pedidos' => PedidoDelCliente::collection($suyos),
         ]);
     }
 }

@@ -108,6 +108,7 @@ class UserController extends Controller
 
         return Inertia::render('users/create', [
             'roles' => $this->roles(),
+            'puede_crear_cliente' => $this->puedeCrearCliente(),
             // El formulario avisa que la contraseña se elige por correo y dice en cuántas
             // horas vence el enlace. El plazo viaja desde la constante para que el texto
             // no quede diciendo uno que ya no es.
@@ -144,6 +145,7 @@ class UserController extends Controller
 
         return Inertia::render('users/edit', [
             'roles' => $this->roles(),
+            'puede_crear_cliente' => $this->puedeCrearCliente(),
             'usuario' => [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -313,6 +315,20 @@ class UserController extends Controller
                 'es_integracion' => $rol->rol === Rol::CLIENTE_API,
             ])
             ->all();
+    }
+
+    /**
+     * Si quien mira puede dar de alta un cliente desde este formulario.
+     *
+     * ⚠️ **Es la misma pregunta que aplica `ClienteController::crearRapido()`**, y por eso
+     * se pregunta acá y no se da por sentada: hoy los dos permisos coinciden —admin y
+     * empleado en los dos lados—, así que el botón se dibuja siempre. El día que alguno de
+     * los dos se recorte, esto es la diferencia entre un botón que no está y uno que
+     * contesta 403.
+     */
+    protected function puedeCrearCliente(): bool
+    {
+        return request()->user()?->can('create', Cliente::class) ?? false;
     }
 
     /**

@@ -1,5 +1,5 @@
 import { Form } from '@inertiajs/react';
-import { Map, Printer, UserPlus } from 'lucide-react';
+import { Map, Printer } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -12,6 +12,7 @@ import {
     type Ruta,
 } from '@/components/google-maps';
 import InputError from '@/components/input-error';
+import NuevoCliente from '@/components/nuevo-cliente';
 import {
     SelectorDeCadete,
     type CadeteElegible,
@@ -28,7 +29,6 @@ import {
     DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 
 /*
 | Inicio — segunda columna: cargar un pedido.
@@ -319,7 +319,10 @@ export function NuevoPedido({
                     {deLaOficina && (
                         <>
                             <ElMapa mapa={mapa} ruta={ruta} />
-                            <NuevoComercio alCrear={ponerElComercio} />
+                            <NuevoCliente
+                                alCrear={ponerElComercio}
+                                descripcion="Queda cargado en el pedido que estás escribiendo."
+                            />
                         </>
                     )}
                 </div>
@@ -1060,136 +1063,5 @@ function ElViaje({
             role="application"
             aria-label="El viaje del pedido"
         />
-    );
-}
-
-/**
- * Dar de alta un comercio sin salir de acá.
- *
- * ⚠️ Existe por un motivo concreto y es el que dice su nombre en el panel viejo: si para
- * cargar un comercio nuevo hay que irse de la pantalla, el pedido que se estaba tipeando se
- * pierde. Al guardar, completa los campos del alta con el comercio recién creado.
- *
- * ⚠️ El número no se pide: lo asigna la secuencia de la base. El modal viejo lo precargaba
- * con una sugerencia que el empleado podía reescribir, y entonces la secuencia no avanzaba.
- */
-function NuevoComercio({ alCrear }: { alCrear: (comercio: Comercio) => void }) {
-    const [abierto, setAbierto] = useState(false);
-    const [errores, setErrores] = useState<Record<string, string[]>>({});
-    const [guardando, setGuardando] = useState(false);
-
-    const guardar = (evento: React.FormEvent<HTMLFormElement>) => {
-        evento.preventDefault();
-        setGuardando(true);
-        setErrores({});
-
-        const formulario = evento.currentTarget;
-
-        void fetch('/panel/clientes/rapido', {
-            method: 'POST',
-            headers: {
-                Accept: 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-            },
-            body: new FormData(formulario),
-        })
-            .then(async (respuesta) => {
-                const datos = await respuesta.json();
-
-                if (respuesta.status === 422) {
-                    setErrores(datos.errors ?? {});
-
-                    return;
-                }
-
-                if (!respuesta.ok) {
-                    throw new Error(String(respuesta.status));
-                }
-
-                formulario.reset();
-                setAbierto(false);
-                alCrear(datos as Comercio);
-            })
-            .catch(() =>
-                setErrores({
-                    nombre: ['No se pudo crear el comercio. Probá de nuevo.'],
-                }),
-            )
-            .finally(() => setGuardando(false));
-    };
-
-    return (
-        <Dialog open={abierto} onOpenChange={setAbierto}>
-            <DialogTrigger asChild>
-                <Button size="sm" variant="secondary" className="h-7">
-                    <UserPlus className="size-3.5" />
-                    Nuevo cliente
-                </Button>
-            </DialogTrigger>
-
-            <DialogContent className="sm:max-w-md">
-                <DialogHeader>
-                    <DialogTitle>Nuevo cliente</DialogTitle>
-                    <DialogDescription>
-                        El número se lo asigna el sistema al guardar. Queda
-                        cargado en el pedido que estás escribiendo.
-                    </DialogDescription>
-                </DialogHeader>
-
-                <form onSubmit={guardar} className="grid gap-3">
-                    <div className="grid gap-1">
-                        <Label htmlFor="rapido-nombre">Nombre</Label>
-                        <Input
-                            id="rapido-nombre"
-                            name="nombre"
-                            required
-                            maxLength={255}
-                        />
-                        <InputError message={errores.nombre?.[0]} />
-                    </div>
-
-                    <div className="grid gap-1">
-                        <Label htmlFor="rapido-direccion">Dirección</Label>
-                        <Input
-                            id="rapido-direccion"
-                            name="direccion"
-                            required
-                            maxLength={255}
-                        />
-                        <InputError message={errores.direccion?.[0]} />
-                    </div>
-
-                    <div className="grid gap-1">
-                        <Label htmlFor="rapido-telefono">Teléfono</Label>
-                        <Input
-                            id="rapido-telefono"
-                            name="telefono"
-                            type="tel"
-                            required
-                            maxLength={20}
-                        />
-                        <InputError message={errores.telefono?.[0]} />
-                    </div>
-
-                    <div className="grid gap-1">
-                        <Label htmlFor="rapido-responsable">
-                            Nombre del empleado (opcional)
-                        </Label>
-                        <Input
-                            id="rapido-responsable"
-                            name="nombre_empleado"
-                            maxLength={255}
-                        />
-                        <InputError message={errores.nombre_empleado?.[0]} />
-                    </div>
-
-                    <div className="flex justify-end">
-                        <Button type="submit" disabled={guardando}>
-                            Guardar
-                        </Button>
-                    </div>
-                </form>
-            </DialogContent>
-        </Dialog>
     );
 }

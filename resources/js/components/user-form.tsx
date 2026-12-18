@@ -2,6 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import InputError from '@/components/input-error';
+import NuevoCliente, { type ClienteRapido } from '@/components/nuevo-cliente';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -53,6 +54,7 @@ export default function UserForm({
     action,
     method,
     horasDelEnlace,
+    puedeCrearCliente,
 }: {
     roles: RolDisponible[];
     usuario?: CuentaEditable;
@@ -60,6 +62,12 @@ export default function UserForm({
     method: 'post' | 'patch';
     /** Cuánto vive el enlace del correo. Lo manda el servidor; sólo se usa en el alta. */
     horasDelEnlace?: number;
+    /**
+     * Si quien mira puede dar de alta un cliente. Lo contesta el servidor con la misma
+     * política que aplica `ClienteController::crearRapido()`, así que el botón no aparece
+     * donde el endpoint iba a contestar 403.
+     */
+    puedeCrearCliente: boolean;
 }) {
     const [rolId, setRolId] = useState<number | null>(usuario?.rol_id ?? null);
 
@@ -204,6 +212,7 @@ export default function UserForm({
                                         usuario?.cliente_asignado_id ?? null
                                     }
                                     esIntegracion={esIntegracion}
+                                    puedeCrear={puedeCrearCliente}
                                     error={errors.cliente_asignado_id}
                                 />
                             )}
@@ -329,11 +338,13 @@ function ElegirComercio({
     nombreInicial,
     idInicial,
     esIntegracion,
+    puedeCrear,
     error,
 }: {
     nombreInicial: string | null;
     idInicial: number | null;
     esIntegracion: boolean;
+    puedeCrear: boolean;
     error?: string;
 }) {
     const [elegido, setElegido] = useState<Comercio | null>(
@@ -395,13 +406,45 @@ function ElegirComercio({
                 </div>
             ) : (
                 <>
-                    <Input
-                        id="buscar-comercio"
-                        value={buscado}
-                        onChange={(e) => setBuscado(e.target.value)}
-                        placeholder="Buscá por número o por nombre"
-                        autoComplete="off"
-                    />
+                    <div className="flex items-center gap-2">
+                        <Input
+                            id="buscar-comercio"
+                            value={buscado}
+                            onChange={(e) => setBuscado(e.target.value)}
+                            placeholder="Buscá por número o por nombre"
+                            autoComplete="off"
+                        />
+
+                        {/*
+                            ⚠️ El cliente puede no existir todavía, y hasta acá eso era un
+                            callejón sin salida: la cuenta no se puede guardar sin él, así
+                            que había que irse a Clientes, darlo de alta y volver a empezar
+                            el formulario. Es el mismo motivo por el que el alta de pedidos
+                            tiene este botón. Usa el mismo endpoint y el mismo diálogo.
+                        */}
+                        {puedeCrear && (
+                            <NuevoCliente
+                                alCrear={(cliente: ClienteRapido) => {
+                                    setElegido({
+                                        id: cliente.id,
+                                        // Con el número, como lo muestra el buscador: hay
+                                        // nombres repetidos entre los clientes.
+                                        nombre:
+                                            'N° ' +
+                                            cliente.numero +
+                                            ' · ' +
+                                            cliente.nombre,
+                                    });
+                                    setBuscado('');
+                                }}
+                                descripcion={
+                                    esIntegracion
+                                        ? 'Queda como el cliente al que se le facturan los pedidos de esta integración.'
+                                        : 'Queda como el comercio cuyos pedidos ve esta cuenta.'
+                                }
+                            />
+                        )}
+                    </div>
                     {encontrados.length > 0 && (
                         <ul className="divide-y rounded-md border">
                             {encontrados.map((comercio) => (

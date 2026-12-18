@@ -676,3 +676,52 @@ test('every role the panel offers agrees with what the validator will demand', f
             }
         });
 });
+
+test('the account form can create the client it needs, without leaving', function () {
+    /*
+    | ⚠️ **Sin esto era un callejón sin salida.** Una cuenta `cliente_api` o `restringido`
+    | no se puede guardar sin cliente, y el buscador sólo encuentra los que ya existen: si
+    | el cliente todavía no estaba cargado, había que irse a Clientes, darlo de alta y
+    | volver a empezar el formulario desde cero. Es el mismo motivo por el que el alta de
+    | pedidos tiene el alta rápida, y ahora las dos pantallas usan el mismo diálogo y el
+    | mismo endpoint.
+    |
+    | Esto recorre el camino entero, que es lo que ninguna de las dos mitades prueba sola.
+    */
+    $admin = usuarioCon(Rol::ADMIN);
+
+    $cliente = $this->actingAs($admin)
+        ->postJson('/panel/clientes/rapido', [
+            'nombre' => 'Integración nueva SRL',
+            'direccion' => 'San Martín 1200',
+            'telefono' => '3815551234',
+        ])
+        ->assertSuccessful()
+        ->json();
+
+    // El número lo pone la secuencia, no el formulario.
+    expect($cliente['numero'])->toBeInt();
+
+    $this->actingAs($admin)
+        ->post('/panel/users', [
+            'name' => 'La integración nueva',
+            'email' => 'nueva@integracion.test',
+            'rol_id' => idDelRolDelPanel(Rol::CLIENTE_API),
+            'cliente_asignado_id' => $cliente['id'],
+        ])
+        ->assertRedirect('/panel/users');
+
+    expect(User::query()->where('email', 'nueva@integracion.test')->sole()->cliente_asignado_id)
+        ->toBe($cliente['id']);
+});
+
+test('the form is told whether a client can be created from it', function () {
+    // La misma política que aplica `ClienteController::crearRapido()`: el botón no se
+    // dibuja donde el endpoint iba a contestar 403.
+    foreach ([Rol::ADMIN, Rol::EMPLEADO] as $rol) {
+        $this->actingAs(usuarioCon($rol))
+            ->get('/panel/users/create')
+            ->assertSuccessful()
+            ->assertInertia(fn ($pagina) => $pagina->where('puede_crear_cliente', true));
+    }
+});

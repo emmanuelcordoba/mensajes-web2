@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Users\Tables;
 
+use App\Filament\Resources\Users\Actions\BorrarDefinitivamente;
 use App\Filament\Resources\Users\Actions\EmitirCredencial;
 use App\Models\Rol;
 use App\Models\User;
@@ -124,18 +125,29 @@ class UsersTable
                 EditAction::make(),
                 // Sólo aparece en las cuentas de integración. Ver `EmitirCredencial`.
                 EmitirCredencial::make(),
-                // ⚠️ Baja lógica, y no hay borrado definitivo a propósito. Seis tablas
-                // apuntan a `users` con NO ACTION —pedidos, mensajes, logs de estado,
-                // movimientos de cobranza, clientes y cadetes—, así que borrar de verdad
-                // una cuenta con historia es un error de clave foránea, no un botón. En
-                // el sistema viejo eso lo hace FusionDeUsuarios, que primero mueve lo que
-                // cuelga. Si alguna vez hace falta acá, es una pantalla propia y no una
-                // acción de listado.
+                /*
+                | ⚠️ **La baja es lógica, y el borrado definitivo sólo alcanza a las
+                | cuentas que no arrastran nada.** Seis tablas apuntan a `users` con NO
+                | ACTION —pedidos, mensajes, logs de estado, movimientos de cobranza,
+                | clientes y cadetes—, así que sacar de verdad una cuenta con historia es
+                | un error de clave foránea y no un botón: de las 1.440 cuentas dadas de
+                | baja, 11 no arrastran nada. Ver `BorradoDefinitivoDeCuenta`, que cuenta
+                | las filas y se niega con el número.
+                |
+                | El legajo de un cadete es otra cosa y tiene su propia pantalla
+                | —`cadetes/dados-de-baja`—, que sí mueve la historia y se lleva la cuenta
+                | con el legajo. Ver `BorradoDefinitivoDeCadete`.
+                */
                 DeleteAction::make()
                     // Nadie se da de baja a sí mismo: el siguiente clic sería contra una
                     // cuenta que ya no entra.
                     ->visible(fn (User $record): bool => $record->id !== auth()->id()),
+
+                // Se dibuja sola en las dadas de baja, y es lo primero que se ofrece sobre
+                // una: casi siempre lo que hace falta es que la cuenta vuelva.
                 RestoreAction::make(),
+
+                BorrarDefinitivamente::make(),
             ]);
     }
 }

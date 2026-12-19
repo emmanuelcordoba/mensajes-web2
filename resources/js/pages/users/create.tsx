@@ -6,10 +6,13 @@ import UserForm, { type RolDisponible } from '@/components/user-form';
 export default function UsuariosCreate({
     roles,
     horas_del_enlace,
+    puede_crear_cliente,
 }: {
     roles: RolDisponible[];
     /** Cuánto vive el enlace del correo, desde la constante de InvitacionDeCuenta. */
     horas_del_enlace: number;
+    /** Si quien mira puede dar de alta un cliente sin salir de acá. */
+    puede_crear_cliente: boolean;
 }) {
     return (
         <>
@@ -26,6 +29,7 @@ export default function UsuariosCreate({
                     action="/panel/users"
                     method="post"
                     horasDelEnlace={horas_del_enlace}
+                    puedeCrearCliente={puede_crear_cliente}
                 />
             </div>
         </>

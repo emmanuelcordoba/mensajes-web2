@@ -1,4 +1,4 @@
-import { Form, Head, Link } from '@inertiajs/react';
+import { Form, Head, Link, router } from '@inertiajs/react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,19 @@ import { Card } from '@/components/ui/card';
 | `puede_editarse` y `puede_borrarse`, que es la misma política que aplica el controlador.
 | En el sistema viejo el de borrar se dibujaba para todos y un empleado recibía 403 al
 | apretarlo.
+|
+| ⚠️ **El filtro no es un adorno: sin él una cuenta dada de baja no se podía encontrar.**
+| La baja es lógica, así que la cuenta desaparecía del listado y la única manera de verla
+| era /admin o la base. Son 34 de las 64 cuentas del panel. Y encontrarla es la mitad:
+| sobre una baja lo único que se ofrece es restaurarla.
 */
+
+/** Lo que ofrece el desplegable. Las claves son las de `UserController::ESTADOS`. */
+const ESTADOS: Record<string, string> = {
+    activas: 'Activas',
+    de_baja: 'Dadas de baja',
+    todas: 'Todas',
+};
 
 type CuentaEnLista = {
     id: number;
@@ -27,8 +39,11 @@ type CuentaEnLista = {
     comercio: string | null;
     /** Si todavía no eligió su contraseña, y por lo tanto no puede entrar. */
     espera_contrasena: boolean;
+    /** Cuándo se la dio de baja, o null si está en servicio. */
+    baja: string | null;
     puede_editarse: boolean;
     puede_borrarse: boolean;
+    puede_restaurarse: boolean;
 };
 
 type Paginado<T> = {
@@ -41,9 +56,15 @@ type Paginado<T> = {
 
 export default function UsuariosIndex({
     usuarios,
+    filtros,
 }: {
     usuarios: Paginado<CuentaEnLista>;
+    filtros: { estado: string };
 }) {
+    // La columna de baja sólo aparece donde dice algo: en «activas» sería una columna de
+    // guiones.
+    const muestraLaBaja = filtros.estado !== 'activas';
+
     return (
         <>
             <Head title="Usuarios" />
@@ -67,6 +88,30 @@ export default function UsuariosIndex({
                     </div>
                 </div>
 
+                <Card className="p-4">
+                    <label className="flex items-center gap-2 text-sm">
+                        <span className="text-muted-foreground">Mostrar</span>
+                        {/* Un solo campo, así que navega al elegir en vez de pedir
+                            un botón de «Buscar» que habría que apretar siempre. */}
+                        <select
+                            name="estado"
+                            value={filtros.estado}
+                            onChange={(e) =>
+                                router.get('/panel/users', {
+                                    estado: e.currentTarget.value,
+                                })
+                            }
+                            className="border-input bg-background h-9 rounded-md border px-3 text-sm"
+                        >
+                            {Object.entries(ESTADOS).map(([valor, texto]) => (
+                                <option key={valor} value={valor}>
+                                    {texto}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                </Card>
+
                 <Card className="overflow-hidden p-0">
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm">
@@ -87,12 +132,30 @@ export default function UsuariosIndex({
                                     <th className="px-4 py-3 font-medium">
                                         Iniciales
                                     </th>
+                                    {muestraLaBaja && (
+                                        <th className="px-4 py-3 font-medium">
+                                            Baja
+                                        </th>
+                                    )}
                                     <th className="px-4 py-3 text-right font-medium">
                                         Acción
                                     </th>
                                 </tr>
                             </thead>
                             <tbody>
+                                {usuarios.data.length === 0 && (
+                                    <tr>
+                                        <td
+                                            colSpan={muestraLaBaja ? 7 : 6}
+                                            className="text-muted-foreground px-4 py-8 text-center"
+                                        >
+                                            {filtros.estado === 'de_baja'
+                                                ? 'No hay cuentas dadas de baja.'
+                                                : 'No hay cuentas para mostrar.'}
+                                        </td>
+                                    </tr>
+                                )}
+
                                 {usuarios.data.map((cuenta) => (
                                     <tr
                                         key={cuenta.id}
@@ -133,6 +196,19 @@ export default function UsuariosIndex({
                                         <td className="px-4 py-3">
                                             <Iniciales cuenta={cuenta} />
                                         </td>
+                                        {muestraLaBaja && (
+                                            <td className="px-4 py-3">
+                                                {cuenta.baja ? (
+                                                    <Badge variant="destructive">
+                                                        {cuenta.baja}
+                                                    </Badge>
+                                                ) : (
+                                                    <span className="text-muted-foreground">
+                                                        En servicio
+                                                    </span>
+                                                )}
+                                            </td>
+                                        )}
                                         <td className="px-4 py-3">
                                             <div className="flex items-center justify-end gap-2">
                                                 {cuenta.puede_editarse && (
@@ -147,6 +223,34 @@ export default function UsuariosIndex({
                                                             Editar
                                                         </Link>
                                                     </Button>
+                                                )}
+
+                                                {cuenta.puede_restaurarse && (
+                                                    <Form
+                                                        action={`/panel/users/${cuenta.id}/restaurar`}
+                                                        method="patch"
+                                                        options={{
+                                                            preserveScroll: true,
+                                                        }}
+                                                        onBefore={() =>
+                                                            confirm(
+                                                                `Se restaura la cuenta de ${cuenta.name}. Vuelve a poder entrar. ¿Seguir?`,
+                                                            )
+                                                        }
+                                                    >
+                                                        {({ processing }) => (
+                                                            <Button
+                                                                type="submit"
+                                                                size="sm"
+                                                                variant="secondary"
+                                                                disabled={
+                                                                    processing
+                                                                }
+                                                            >
+                                                                Restaurar
+                                                            </Button>
+                                                        )}
+                                                    </Form>
                                                 )}
 
                                                 {cuenta.puede_borrarse && (

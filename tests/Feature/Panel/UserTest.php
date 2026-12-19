@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Requests\Panel\GuardarUsuarioRequest;
 use App\Models\Cliente;
 use App\Models\Rol;
 use App\Models\User;
@@ -494,4 +495,233 @@ test('a shop cannot look up the list of shops either', function () {
     $this->actingAs(usuarioCon(Rol::RESTRINGIDO))
         ->getJson('/panel/users/comercios?q=farmacia')
         ->assertForbidden();
+});
+test('a given-up account can be found with the filter, and not without it', function () {
+    // ⚠️ Sin el filtro no se podía encontrar: la baja es lógica, así que la cuenta
+    // desaparecía del listado y la única señal era que ya no estaba. Son 34 de las 64
+    // cuentas del panel.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+    $enServicio = usuarioCon(Rol::EMPLEADO);
+
+    $filas = function (string $url): array {
+        $ids = [];
+
+        $this->actingAs(usuarioCon(Rol::ADMIN))
+            ->get($url)
+            ->assertSuccessful()
+            ->assertInertia(function ($pagina) use (&$ids) {
+                $ids = collect($pagina->toArray()['props']['usuarios']['data'])->pluck('id')->all();
+            });
+
+        return $ids;
+    };
+
+    expect($filas('/panel/users'))
+        ->toContain($enServicio->id)
+        ->not->toContain($deBaja->id);
+
+    expect($filas('/panel/users?estado=de_baja'))
+        ->toContain($deBaja->id)
+        ->not->toContain($enServicio->id);
+
+    expect($filas('/panel/users?estado=todas'))
+        ->toContain($deBaja->id)
+        ->toContain($enServicio->id);
+});
+
+test('a filter nobody asked for falls back to the active ones instead of breaking', function () {
+    // El filtro viaja en la URL: contestar un 500 a quien la escribió a mano sería peor
+    // que mostrarle lo de siempre.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users?estado=cualquier-cosa')
+        ->assertSuccessful()
+        ->assertInertia(fn ($pagina) => $pagina->where('filtros.estado', 'activas'));
+});
+
+test('on a given-up account the only thing offered is restoring it', function () {
+    // ⚠️ Editar tiene que estar apagado, y no sólo porque no tenga sentido: el binding de
+    // `users/{user}/edit` no lleva `withTrashed()`, así que ese botón llevaría a un 404.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users?estado=de_baja')
+        ->assertInertia(function ($pagina) use ($deBaja) {
+            $fila = collect($pagina->toArray()['props']['usuarios']['data'])->firstWhere('id', $deBaja->id);
+
+            expect($fila['puede_restaurarse'])->toBeTrue()
+                ->and($fila['puede_editarse'])->toBeFalse()
+                ->and($fila['puede_borrarse'])->toBeFalse()
+                ->and($fila['baja'])->not->toBeNull();
+        });
+
+    // Y el 404 que el botón apagado evita.
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get("/panel/users/{$deBaja->id}/edit")
+        ->assertNotFound();
+});
+
+test('only an administrator restores an account, and never one that is in service', function () {
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    // Es la operación inversa de la baja, así que pide lo mismo.
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->patch("/panel/users/{$deBaja->id}/restaurar")
+        ->assertForbidden();
+
+    expect($deBaja->refresh()->trashed())->toBeTrue();
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$deBaja->id}/restaurar")
+        ->assertRedirect('/panel/users?estado=de_baja');
+
+    expect($deBaja->refresh()->trashed())->toBeFalse();
+
+    // Y una cuenta en servicio no se restaura: `restore()` no haría nada y el mensaje de
+    // éxito mentiría.
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->patch("/panel/users/{$deBaja->id}/restaurar")
+        ->assertNotFound();
+});
+
+test('an employee sees the given-up accounts but cannot bring any back', function () {
+    // Le sirve para saber por qué alguien no entra; devolverla a circulación no.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO))
+        ->get('/panel/users?estado=de_baja')
+        ->assertSuccessful()
+        ->assertInertia(function ($pagina) use ($deBaja) {
+            $fila = collect($pagina->toArray()['props']['usuarios']['data'])->firstWhere('id', $deBaja->id);
+
+            expect($fila)->not->toBeNull()
+                ->and($fila['puede_restaurarse'])->toBeFalse();
+        });
+});
+
+test('the form is told which roles need a client, so it can draw the field', function () {
+    /*
+    | ⚠️ **ESTA ES LA FALLA DEL 2026-12-18, Y POR QUÉ LOS OTROS TESTS NO LA VIERON.** Crear
+    | una cuenta de integración desde /panel no hacía nada: se apretaba Guardar y la
+    | pantalla se quedaba en el alta, sin un solo mensaje.
+    |
+    | El validador exige el cliente para `restringido` **y** para `cliente_api`, y hay un
+    | test que lo comprueba. Pero `roles()` marcaba `es_comercio` sólo en `restringido`, y
+    | el formulario dibuja el campo del cliente según ese dato: en una integración el campo
+    | no existía, el POST viajaba sin él, el validador lo rechazaba por obligatorio, y el
+    | error volvía a un campo que no estaba en la pantalla.
+    |
+    | Los tests del alta posteaban directo, así que nunca pasaron por el formulario. Lo que
+    | faltaba comprobar es justamente esto: que el servidor le diga al formulario lo mismo
+    | que el validador va a exigir.
+    */
+    // ⚠️ En la base de tests los roles no existen hasta que alguien los crea:
+    // `usuarioCon()` crea el suyo y nada más. Sin esto la lista llega con un solo rol y el
+    // test pasa o falla por una razón que no es la suya.
+    foreach (Rol::DEL_PANEL as $delPanel) {
+        idDelRolDelPanel($delPanel);
+    }
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users/create')
+        ->assertSuccessful()
+        ->assertInertia(function ($pagina) {
+            $roles = collect($pagina->toArray()['props']['roles']);
+
+            $necesitan = $roles->where('necesita_cliente', true)->pluck('nombre');
+
+            // Los dos, y sólo los dos: es `Rol::NECESITAN_CLIENTE`.
+            expect($necesitan)->toHaveCount(2);
+
+            $integracion = $roles->firstWhere('nombre', ucfirst(Rol::CLIENTE_API));
+
+            expect($integracion['necesita_cliente'])->toBeTrue()
+                // Y que se sepa cuál es, porque la etiqueta del campo cambia: para un
+                // comercio es qué pedidos ve, para una integración a quién se le factura.
+                ->and($integracion['es_integracion'])->toBeTrue();
+        });
+});
+
+test('every role the panel offers agrees with what the validator will demand', function () {
+    // Una regla, tres lectores: el validador, el formulario de /admin y el de /panel. Si se
+    // vuelven a separar, esto falla antes de que alguien aprete Guardar en vano.
+    // ⚠️ En la base de tests los roles no existen hasta que alguien los crea:
+    // `usuarioCon()` crea el suyo y nada más. Sin esto la lista llega con un solo rol y el
+    // test pasa o falla por una razón que no es la suya.
+    foreach (Rol::DEL_PANEL as $delPanel) {
+        idDelRolDelPanel($delPanel);
+    }
+
+    $this->actingAs(usuarioCon(Rol::ADMIN))
+        ->get('/panel/users/create')
+        ->assertSuccessful()
+        ->assertInertia(function ($pagina) {
+            foreach ($pagina->toArray()['props']['roles'] as $rol) {
+                $exigido = GuardarUsuarioRequest::create(
+                    '/panel/users',
+                    'POST',
+                    ['rol_id' => $rol['id']],
+                )->necesitaClienteAsignado();
+
+                expect($rol['necesita_cliente'])->toBe(
+                    $exigido,
+                    'El rol '.$rol['nombre'].' no dice lo mismo en el formulario y en el validador.',
+                );
+            }
+        });
+});
+
+test('the account form can create the client it needs, without leaving', function () {
+    /*
+    | ⚠️ **Sin esto era un callejón sin salida.** Una cuenta `cliente_api` o `restringido`
+    | no se puede guardar sin cliente, y el buscador sólo encuentra los que ya existen: si
+    | el cliente todavía no estaba cargado, había que irse a Clientes, darlo de alta y
+    | volver a empezar el formulario desde cero. Es el mismo motivo por el que el alta de
+    | pedidos tiene el alta rápida, y ahora las dos pantallas usan el mismo diálogo y el
+    | mismo endpoint.
+    |
+    | Esto recorre el camino entero, que es lo que ninguna de las dos mitades prueba sola.
+    */
+    $admin = usuarioCon(Rol::ADMIN);
+
+    $cliente = $this->actingAs($admin)
+        ->postJson('/panel/clientes/rapido', [
+            'nombre' => 'Integración nueva SRL',
+            'direccion' => 'San Martín 1200',
+            'telefono' => '3815551234',
+        ])
+        ->assertSuccessful()
+        ->json();
+
+    // El número lo pone la secuencia, no el formulario.
+    expect($cliente['numero'])->toBeInt();
+
+    $this->actingAs($admin)
+        ->post('/panel/users', [
+            'name' => 'La integración nueva',
+            'email' => 'nueva@integracion.test',
+            'rol_id' => idDelRolDelPanel(Rol::CLIENTE_API),
+            'cliente_asignado_id' => $cliente['id'],
+        ])
+        ->assertRedirect('/panel/users');
+
+    expect(User::query()->where('email', 'nueva@integracion.test')->sole()->cliente_asignado_id)
+        ->toBe($cliente['id']);
+});
+
+test('the form is told whether a client can be created from it', function () {
+    // La misma política que aplica `ClienteController::crearRapido()`: el botón no se
+    // dibuja donde el endpoint iba a contestar 403.
+    foreach ([Rol::ADMIN, Rol::EMPLEADO] as $rol) {
+        $this->actingAs(usuarioCon($rol))
+            ->get('/panel/users/create')
+            ->assertSuccessful()
+            ->assertInertia(fn ($pagina) => $pagina->where('puede_crear_cliente', true));
+    }
 });

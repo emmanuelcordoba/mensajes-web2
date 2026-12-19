@@ -9,9 +9,12 @@ import UserForm, {
 export default function UsuariosEdit({
     roles,
     usuario,
+    puede_crear_cliente,
 }: {
     roles: RolDisponible[];
     usuario: CuentaEditable;
+    /** Si quien mira puede dar de alta un cliente sin salir de acá. */
+    puede_crear_cliente: boolean;
 }) {
     return (
         <>
@@ -28,6 +31,7 @@ export default function UsuariosEdit({
                     usuario={usuario}
                     action={`/panel/users/${usuario.id}`}
                     method="patch"
+                    puedeCrearCliente={puede_crear_cliente}
                 />
             </div>
         </>

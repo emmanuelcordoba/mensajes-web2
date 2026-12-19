@@ -4,6 +4,7 @@ use App\Filament\Resources\Users\Pages\CreateUser;
 use App\Filament\Resources\Users\Pages\EditUser;
 use App\Filament\Resources\Users\Pages\ListUsers;
 use App\Models\Cliente;
+use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
 use App\Notifications\InvitacionParaElegirContrasena;
@@ -257,4 +258,56 @@ test('nobody can change their own role from the form', function () {
 
     Livewire::test(EditUser::class, ['record' => $yo->getKey()])
         ->assertFormFieldDisabled('rol_id');
+});
+test('the permanent deletion is offered only on an account that was given up', function () {
+    // La baja lógica va primero: sobre una cuenta en servicio el botón no existe.
+    $enServicio = usuarioCon(Rol::EMPLEADO);
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    Livewire::test(ListUsers::class)
+        ->filterTable('trashed', true)
+        ->assertTableActionHidden('forceDelete', $enServicio)
+        ->assertTableActionVisible('forceDelete', $deBaja);
+});
+
+test('the button is there but disabled when the account is in the history', function () {
+    // ⚠️ Deshabilitado y no escondido, a propósito: «no se puede» a secas haría que
+    // alguien lo intente de nuevo mañana. El motivo lo pone `authorizationTooltip()` desde
+    // la política, y es un dato que se puede ir a comprobar.
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+    Pedido::factory()->count(2)->create(['user_id' => $deBaja->id]);
+
+    Livewire::test(ListUsers::class)
+        ->filterTable('trashed', true)
+        ->assertTableActionDisabled('forceDelete', $deBaja);
+
+    expect(Pedido::query()->where('user_id', $deBaja->id)->count())->toBe(2);
+});
+
+test('deleting from the listing takes the row and leaves the history alone', function () {
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+
+    // Un pedido de otra cuenta: lo que no se tiene que mover.
+    $ajeno = Pedido::factory()->create(['user_id' => usuarioCon(Rol::EMPLEADO)->id]);
+
+    Livewire::test(ListUsers::class)
+        ->filterTable('trashed', true)
+        ->callTableAction('forceDelete', $deBaja)
+        ->assertHasNoTableActionErrors();
+
+    expect(User::withTrashed()->whereKey($deBaja->id)->exists())->toBeFalse()
+        ->and($ajeno->refresh()->user_id)->not->toBeNull();
+});
+
+test('nobody deletes their own account for good either', function () {
+    // Vale lo mismo que para la baja, y además una cuenta que entró no está dada de baja,
+    // así que este botón nunca debería aparecer sobre ella.
+    $yo = auth()->user();
+
+    Livewire::test(ListUsers::class)
+        ->filterTable('trashed', true)
+        ->assertTableActionHidden('forceDelete', $yo);
 });

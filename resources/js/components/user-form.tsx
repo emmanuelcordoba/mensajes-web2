@@ -2,6 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import InputError from '@/components/input-error';
+import NuevoCliente, { type ClienteRapido } from '@/components/nuevo-cliente';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -22,8 +23,14 @@ import { Label } from '@/components/ui/label';
 export type RolDisponible = {
     id: number;
     nombre: string;
-    /** Si es el rol de comercio, el único que mira un cliente. */
-    es_comercio: boolean;
+    /**
+     * Si el rol exige tener un cliente atado. Son dos: el comercio `restringido` —para
+     * saber qué pedidos ve— y la integración `cliente_api` —para saber a quién se le
+     * factura—. Sale de `Rol::NECESITAN_CLIENTE`.
+     */
+    necesita_cliente: boolean;
+    /** Si es la integración, que cambia qué significa el cliente y cómo se lo nombra. */
+    es_integracion: boolean;
 };
 
 export type CuentaEditable = {
@@ -47,6 +54,7 @@ export default function UserForm({
     action,
     method,
     horasDelEnlace,
+    puedeCrearCliente,
 }: {
     roles: RolDisponible[];
     usuario?: CuentaEditable;
@@ -54,10 +62,26 @@ export default function UserForm({
     method: 'post' | 'patch';
     /** Cuánto vive el enlace del correo. Lo manda el servidor; sólo se usa en el alta. */
     horasDelEnlace?: number;
+    /**
+     * Si quien mira puede dar de alta un cliente. Lo contesta el servidor con la misma
+     * política que aplica `ClienteController::crearRapido()`, así que el botón no aparece
+     * donde el endpoint iba a contestar 403.
+     */
+    puedeCrearCliente: boolean;
 }) {
     const [rolId, setRolId] = useState<number | null>(usuario?.rol_id ?? null);
 
-    const esComercio = roles.some((rol) => rol.id === rolId && rol.es_comercio);
+    const rolElegido = roles.find((rol) => rol.id === rolId) ?? null;
+
+    /*
+    | ⚠️ Esto preguntaba por `es_comercio`, y el servidor sólo marcaba así a
+    | `restringido`: para una cuenta de integración el campo del cliente NO SE DIBUJABA,
+    | el alta viajaba sin él, y el validador —que sí lo exige— la rechazaba. Se apretaba
+    | Guardar y no pasaba nada. Ahora los dos lados leen la misma lista:
+    | `Rol::NECESITAN_CLIENTE`.
+    */
+    const necesitaCliente = rolElegido?.necesita_cliente === true;
+    const esIntegracion = rolElegido?.es_integracion === true;
 
     return (
         <div className="space-y-6">
@@ -181,13 +205,31 @@ export default function UserForm({
                                 <InputError message={errors.rol_id} />
                             </div>
 
-                            {esComercio && (
+                            {necesitaCliente && (
                                 <ElegirComercio
                                     nombreInicial={usuario?.comercio ?? null}
                                     idInicial={
                                         usuario?.cliente_asignado_id ?? null
                                     }
+                                    esIntegracion={esIntegracion}
+                                    puedeCrear={puedeCrearCliente}
                                     error={errors.cliente_asignado_id}
+                                />
+                            )}
+
+                            {/*
+                                ⚠️ La red: si el servidor rechaza por el cliente y el campo
+                                NO está en pantalla, el error se muestra igual. Esa fue
+                                exactamente la forma de la falla —el único lugar que
+                                dibujaba este error vivía dentro del campo condicional, así
+                                que cuando la condición estaba mal el rechazo era
+                                invisible—. Mientras esto esté, el próximo desajuste entre
+                                el formulario y el validador va a ser un mensaje y no un
+                                botón que no hace nada.
+                            */}
+                            {!necesitaCliente && (
+                                <InputError
+                                    message={errors.cliente_asignado_id}
                                 />
                             )}
                         </Card>
@@ -282,19 +324,27 @@ function ReenviarInvitacion({ id, email }: { id: number; email: string }) {
 }
 
 /**
- * El comercio cuyos pedidos ve una cuenta `restringido`.
+ * El cliente al que queda atada la cuenta.
  *
  * Se busca contra el servidor en lugar de mandar los 11.057 clientes en la página, y los
  * resultados traen el número además del nombre: hay nombres repetidos entre los clientes
  * y una lista con tres «Dasani SAS» no dice a cuál se apunta.
+ *
+ * ⚠️ **El texto cambia con el rol porque la cosa cambia con el rol**: para un comercio es
+ * qué pedidos ve, para una integración es a quién se le factura. Una sola etiqueta tendría
+ * que mentir en uno de los dos. Es la misma distinción que hace el formulario de /admin.
  */
 function ElegirComercio({
     nombreInicial,
     idInicial,
+    esIntegracion,
+    puedeCrear,
     error,
 }: {
     nombreInicial: string | null;
     idInicial: number | null;
+    esIntegracion: boolean;
+    puedeCrear: boolean;
     error?: string;
 }) {
     const [elegido, setElegido] = useState<Comercio | null>(
@@ -328,7 +378,11 @@ function ElegirComercio({
 
     return (
         <div className="grid gap-2">
-            <Label htmlFor="buscar-comercio">Comercio que ve</Label>
+            <Label htmlFor="buscar-comercio">
+                {esIntegracion
+                    ? 'Cliente al que se le factura'
+                    : 'Comercio que ve'}
+            </Label>
 
             <input
                 type="hidden"
@@ -352,13 +406,45 @@ function ElegirComercio({
                 </div>
             ) : (
                 <>
-                    <Input
-                        id="buscar-comercio"
-                        value={buscado}
-                        onChange={(e) => setBuscado(e.target.value)}
-                        placeholder="Buscá por número o por nombre"
-                        autoComplete="off"
-                    />
+                    <div className="flex items-center gap-2">
+                        <Input
+                            id="buscar-comercio"
+                            value={buscado}
+                            onChange={(e) => setBuscado(e.target.value)}
+                            placeholder="Buscá por número o por nombre"
+                            autoComplete="off"
+                        />
+
+                        {/*
+                            ⚠️ El cliente puede no existir todavía, y hasta acá eso era un
+                            callejón sin salida: la cuenta no se puede guardar sin él, así
+                            que había que irse a Clientes, darlo de alta y volver a empezar
+                            el formulario. Es el mismo motivo por el que el alta de pedidos
+                            tiene este botón. Usa el mismo endpoint y el mismo diálogo.
+                        */}
+                        {puedeCrear && (
+                            <NuevoCliente
+                                alCrear={(cliente: ClienteRapido) => {
+                                    setElegido({
+                                        id: cliente.id,
+                                        // Con el número, como lo muestra el buscador: hay
+                                        // nombres repetidos entre los clientes.
+                                        nombre:
+                                            'N° ' +
+                                            cliente.numero +
+                                            ' · ' +
+                                            cliente.nombre,
+                                    });
+                                    setBuscado('');
+                                }}
+                                descripcion={
+                                    esIntegracion
+                                        ? 'Queda como el cliente al que se le facturan los pedidos de esta integración.'
+                                        : 'Queda como el comercio cuyos pedidos ve esta cuenta.'
+                                }
+                            />
+                        )}
+                    </div>
                     {encontrados.length > 0 && (
                         <ul className="divide-y rounded-md border">
                             {encontrados.map((comercio) => (
@@ -381,7 +467,9 @@ function ElegirComercio({
             )}
 
             <p className="text-muted-foreground text-xs">
-                Los pedidos que esta cuenta puede ver son los de este comercio.
+                {esIntegracion
+                    ? 'Los pedidos que este tercero cargue por la API se le imputan a este cliente.'
+                    : 'Los pedidos que esta cuenta puede ver son los de este comercio.'}
             </p>
 
             <InputError message={error} />

@@ -255,13 +255,14 @@ class UserForm
     /**
      * Si el rol elegido exige tener un cliente atado.
      *
-     * Son dos, y por motivos distintos: un comercio `restringido`, para saber qué pedidos ve
-     * (PANEL-3), y una integración `cliente_api`, para saber a quién se le facturan los
-     * pedidos que carga por la API (API 5/7). Ver `User::clienteAsignado()`.
+     * ⚠️ La lista vive en `Rol::NECESITAN_CLIENTE`, que es la que lee también el validador
+     * del panel y la que arma el formulario de /panel. Acá estaba bien y allá estaba corta,
+     * y eso dejó el alta de una integración sin guardar y sin error. Ver el docblock de la
+     * constante.
      */
     protected static function necesitaClienteAsignado(mixed $rolId): bool
     {
-        return in_array(self::rol($rolId), [Rol::RESTRINGIDO, Rol::CLIENTE_API], true);
+        return in_array(self::rol($rolId), Rol::NECESITAN_CLIENTE, true);
     }
 
     /** Si el rol elegido es el de una integración de terceros. */

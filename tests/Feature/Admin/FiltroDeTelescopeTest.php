@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Http\Request;
 use Laravel\Telescope\IncomingEntry;
 use Laravel\Telescope\Telescope;
 
@@ -66,4 +67,38 @@ test('a query is not kept, which is what would make this huge', function () {
     // El watcher de consultas está apagado fuera de local, pero el filtro tiene que
     // decir que no igual: son decenas por pedido sobre 16K pedidos por día.
     expect(seGuarda(IncomingEntry::make(['sql' => 'select 1'])->type('query')))->toBeFalse();
+});
+
+/*
+| Y a dónde se mira, que es la otra mitad del mismo problema.
+|
+| ⚠️ **Esto existe por el mismo síntoma que lo de arriba: ninguna excepción que mirar.**
+| `ignore_paths` traía `livewire*` de fábrica, y `Telescope::requestIsToApprovedUri()` no
+| filtra la entrada: decide si Telescope **arranca a grabar el pedido entero**. Como toda
+| acción de Filament viaja por `livewire-<hash>/update`, ninguna falla de /admin quedaba
+| registrada. Se descubrió porque el borrado definitivo de un cliente devolvía un 500 que
+| no aparecía en ningún lado.
+*/
+
+test('⚠️ a Livewire request is not ignored, or no failure of /admin is ever seen', function () {
+    // El prefijo lleva un hash derivado del app key, así que acá se prueba la forma, no
+    // la ruta exacta: lo que importa es que ningún patrón de `ignore_paths` la atrape.
+    $deFilament = Request::create('/livewire-f283b53a/update', 'POST');
+
+    expect(collect(config('telescope.ignore_paths'))->contains(
+        fn (string $patron): bool => $deFilament->is($patron),
+    ))->toBeFalse();
+});
+
+test('⚠️ the body of a Livewire request is hidden, because the password travels in it', function () {
+    /*
+    | El precio de lo de arriba. El cuerpo de un pedido de Livewire lleva el estado
+    | completo del componente, y el formulario de cliente tiene `cuenta_password` —ver
+    | `ClienteForm`—. Esconder por nombre de parámetro no alcanza: el campo va anidado
+    | adentro del snapshot.
+    |
+    | ⚠️ Se mira `Telescope::$hiddenRequestParameters`, que es lo que el watcher usa, y no
+    | el provider: el provider se salta esto entero en local.
+    */
+    expect(Telescope::$hiddenRequestParameters)->toContain('components');
 });

@@ -126,8 +126,29 @@ return [
         // 'api/*'
     ],
 
+    /*
+    | ⚠️ **`livewire*` SALIÓ DE ACÁ, y es el arreglo de un punto ciego.** Venía de fábrica
+    | con Telescope, y `Telescope::requestIsToApprovedUri()` no filtra la entrada: decide si
+    | Telescope **arranca a grabar el pedido entero**. Toda acción de Filament viaja por
+    | `livewire-<hash>/update`, así que con ese patrón puesto **ninguna falla de /admin
+    | quedaba registrada**: ni la excepción, ni las consultas, ni el request. No era sólo
+    | una pantalla: era cada botón, cada guardado y cada acción del panel de Filament. Los
+    | /admin que sí aparecían eran las cargas de página, que son GET normales.
+    |
+    | ⚠️ **El prefijo lleva un hash derivado del app key, así que es distinto en local y en
+    | producción.** Por eso no se puede poner la ruta exacta acá, ni en `only_paths`: hay
+    | que razonar con comodines o con nada. Se eligió nada.
+    |
+    | ⚠️ En producción esto no agrega casi volumen: el filtro de `TelescopeServiceProvider`
+    | guarda sólo lo que falla, y una acción de Filament que anda devuelve 200. Lo que se
+    | suma son las que fallan, que es exactamente lo que faltaba.
+    |
+    | ⚠️ **Y por eso `components` se esconde en `hideSensitiveRequestDetails()`**: el
+    | cuerpo de un pedido de Livewire lleva el estado completo del componente, y en el
+    | formulario de cliente eso incluye `cuenta_password`. Destapar esto sin aquello
+    | guardaría contraseñas en claro. Ver `TelescopeServiceProvider`.
+    */
     'ignore_paths' => [
-        'livewire*',
         'nova-api*',
         'pulse*',
         '_boost*',

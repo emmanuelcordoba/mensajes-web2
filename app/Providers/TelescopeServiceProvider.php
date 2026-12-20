@@ -167,6 +167,21 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
         }
 
         Telescope::hideRequestParameters([
+            /*
+            | ⚠️ **El cuerpo entero de los pedidos de Livewire, y es lo que permite
+            | mirarlos.** `config/telescope.php` dejó de ignorar `livewire*` para que las
+            | fallas de /admin queden registradas; el precio es que ese cuerpo lleva el
+            | estado completo del componente, y en el formulario de cliente eso incluye
+            | `cuenta_password` —ver `ClienteForm`—. Esconder por nombre de parámetro no
+            | alcanza: el campo va anidado adentro del snapshot, donde la lista de abajo
+            | no llega.
+            |
+            | ⚠️ Lo que se pierde es el cuerpo, no la falla. La excepción con su traza la
+            | guarda el `ExceptionWatcher` por su lado, y del request quedan la ruta, el
+            | código y de quién fue: que era justamente la pregunta que no se podía
+            | contestar.
+            */
+            'components',
             '_token',
             'password',
             'password_confirmation',

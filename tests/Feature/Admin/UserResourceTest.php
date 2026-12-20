@@ -311,3 +311,20 @@ test('nobody deletes their own account for good either', function () {
         ->filterTable('trashed', true)
         ->assertTableActionHidden('forceDelete', $yo);
 });
+
+test('⚠️ y el botón deshabilitado dice el motivo real, no «sólo un administrador»', function () {
+    /*
+    | El mismo bug que apareció probando el borrado de clientes, y acá estaba igual: un
+    | texto fijo en `authorizationMessage()` **pisa el motivo de la política**, porque
+    | `getAuthorizationResponseWithMessage()` lo reemplaza siempre que haya uno puesto, no
+    | sólo cuando falta. Un administrador leía que el problema era su rol.
+    */
+    $deBaja = usuarioCon(Rol::EMPLEADO);
+    $deBaja->delete();
+    Pedido::factory()->count(2)->create(['user_id' => $deBaja->id]);
+
+    Livewire::test(ListUsers::class)
+        ->filterTable('trashed', true)
+        ->assertTableActionDisabled('forceDelete', $deBaja)
+        ->assertSee('2 pedidos');
+});

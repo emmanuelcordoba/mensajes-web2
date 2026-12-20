@@ -61,6 +61,7 @@ use Illuminate\Support\Collection;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
+ * @property Carbon|null $anonimizado_at
  * @property-read User|null $user
  * @property-read Collection<int, Pedido> $pedidos
  * @property-read Collection<int, DireccionCliente> $direcciones
@@ -85,6 +86,16 @@ class Cliente extends Model
 
     /** Los clientes que vinieron de la app se marcan así; los del panel, NULL. */
     public const PLATAFORMA_APP = 'app';
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return [
+            // Cuándo le borraron los datos sin poder sacarle la fila. Ver
+            // `App\Services\BorradoDefinitivoDeCliente`.
+            'anonimizado_at' => 'datetime',
+        ];
+    }
 
     /**
      * Las dos que escribe PostgreSQL: `numero` sale de `clientes_numero_seq` por

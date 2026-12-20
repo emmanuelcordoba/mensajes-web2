@@ -163,6 +163,33 @@ class CadetePolicy
     }
 
     /**
+     * Recuperarlo, cuando está dado de baja.
+     *
+     * ⚠️ **ESTE MÉTODO FALTABA, y su ausencia no bloqueaba: habilitaba.** Filament,
+     * cuando la policy existe pero le falta el método de la acción, **permite la acción**
+     * —el final de `get_authorization_response()` en `vendor/filament/filament/src/helpers.php`—.
+     * Así que el `RestoreAction` del listado y el de la edición se ofrecían a cualquiera
+     * que llegara a la pantalla, y un empleado podía recuperar un cadete que no habría
+     * podido dar de baja. Un método que falta no es una negativa.
+     *
+     * El recorte es el de `delete()`, porque recuperar es su inverso exacto: si la baja es
+     * sólo de administrador, deshacerla también.
+     *
+     * ⚠️ Sin mensaje, por lo mismo que `delete()`: el listado muestra el motivo en lugar
+     * del botón, y «solo un administrador» repetido en las diez filas no le dice nada a un
+     * empleado que ya sabe que no puede.
+     *
+     * ⚠️ **Recuperarlo no recupera lo que la baja se llevó** —ver `BajaDeCadete`—, pero
+     * eso no es asunto de esta pregunta: es una asimetría de la baja, no del permiso.
+     */
+    public function restore(User $user, Cadete $cadete): Response
+    {
+        return $user->tieneRol(Rol::ADMIN)
+            ? Response::allow()
+            : Response::deny();
+    }
+
+    /**
      * Sacarlo del padrón de verdad, cuando ya está dado de baja.
      *
      * La regla vive en `BorradoDefinitivoDeCadete::porQueNo()`, que es la que aplica el

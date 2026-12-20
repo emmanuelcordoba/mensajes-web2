@@ -70,18 +70,21 @@ class BorradoDefinitivoDeCuenta
      *   es reversible, y recién después esto.
      * - **Que no figure en ninguna otra tabla.** Ver el docblock de la clase.
      *
+     * ⚠️ `$elComercioQueSeVaConElla` es para cuando esta cuenta se borra **junto con su
+     * cliente**: ver `loQueFrena()`.
+     *
      * ⚠️ Las preguntas sobre **quién** pide —el rol, y que nadie se borre a sí mismo—
      * viven en `UserPolicy::forceDelete()`, igual que en la baja. Acá sólo está lo que
      * depende de la cuenta de destino, que es lo que el listado necesita para decidir si
      * dibuja el botón o muestra el motivo.
      */
-    public static function porQueNo(User $cuenta): ?string
+    public static function porQueNo(User $cuenta, ?Cliente $elComercioQueSeVaConElla = null): ?string
     {
         if (! $cuenta->trashed()) {
             return 'La cuenta de '.$cuenta->email.' no está dada de baja. El borrado definitivo es sólo para las que ya lo están.';
         }
 
-        $frenos = self::loQueFrena($cuenta);
+        $frenos = self::loQueFrena($cuenta, $elComercioQueSeVaConElla);
 
         if ($frenos === []) {
             return null;
@@ -200,16 +203,28 @@ class BorradoDefinitivoDeCuenta
      *
      * Devuelve sólo las que tienen algo, para poder enumerarlas tal cual.
      *
+     * ⚠️ **`$elComercioQueSeVaConElla` descuenta ese cliente del conteo de comercios**, y
+     * existe para `BorradoDefinitivoDeCliente`: ahí el cliente se borra y la cuenta se va
+     * con él, así que preguntarle a esta función sin descontarlo devolvería siempre
+     * «figura en 1 comercio de la app» —el que se está por borrar— y el borrado se
+     * frenaría a sí mismo. Pública por lo mismo: la regla es una sola y la leen dos.
+     *
      * @return array<string, int>
      */
-    protected static function loQueFrena(User $cuenta): array
+    public static function loQueFrena(User $cuenta, ?Cliente $elComercioQueSeVaConElla = null): array
     {
         return array_filter([
             'pedidos' => Pedido::withTrashed()->where('user_id', $cuenta->id)->count(),
             'registros del historial de estados' => LogEstadoPedido::query()->where('user_id', $cuenta->id)->count(),
             'mensajes' => Mensaje::withTrashed()->where('user_id', $cuenta->id)->count(),
             'movimientos de cobranza' => MovimientoCobranzaSaldo::query()->where('user_id', $cuenta->id)->count(),
-            'comercios de la app' => Cliente::withTrashed()->where('user_id', $cuenta->id)->count(),
+            'comercios de la app' => Cliente::withTrashed()
+                ->where('user_id', $cuenta->id)
+                ->when(
+                    $elComercioQueSeVaConElla !== null,
+                    fn (Builder $busqueda) => $busqueda->whereKeyNot($elComercioQueSeVaConElla->getKey()),
+                )
+                ->count(),
             self::LEGAJOS => Cadete::withTrashed()->where('user_id', $cuenta->id)->count(),
         ]);
     }

@@ -45,15 +45,20 @@ class BorrarDefinitivamente
             ->authorize('forceDelete')
             ->authorizationTooltip()
             /*
-            | ⚠️ El respaldo del tooltip, y no es decorativo: con
-            |  puesto, Filament tira  si la
-            | política niega SIN mensaje —ver —, y
-            |  niega sin mensaje a propósito cuando el motivo
-            | es quien pide y no la cuenta. Hoy ese camino no se alcanza porque /admin es
-            | sólo de administradores y una cuenta que entró no está dada de baja; el día
-            | que entre otro rol, esto es la diferencia entre un tooltip y un 500.
+            | ⚠️ **TIENE QUE SER UN CIERRE, Y NO UN TEXTO FIJO.** Un texto fijo acá **pisa
+            | el motivo de la política**: `getAuthorizationResponseWithMessage()` de
+            | `Filament\Actions\Concerns\CanBeAuthorized` reemplaza el mensaje de la
+            | `Response` por éste siempre que esté puesto, no sólo cuando falta. Con
+            | «Sólo un administrador…» fijo, un administrador que no podía borrar por los
+            | pedidos leía que el problema era su rol.
+            |
+            | El texto del rol queda de respaldo, que es el caso que `UserPolicy::forceDelete()`
+            | niega sin mensaje a propósito: cuando el freno es quien pide y no la cuenta.
+            | Y no es decorativo —con `authorizationTooltip()` puesto, Filament tira
+            | `LogicException` si la negativa queda sin mensaje—.
             */
-            ->authorizationMessage('Sólo un administrador puede borrar una cuenta definitivamente.')
+            ->authorizationMessage(fn (User $record): string => BorradoDefinitivoDeCuenta::porQueNo($record)
+                ?? 'Sólo un administrador puede borrar una cuenta definitivamente.')
             ->modalHeading('Borrar definitivamente la cuenta')
             ->modalDescription(fn (User $record): HtmlString => self::advertencia($record))
             ->modalSubmitActionLabel('Borrar para siempre')

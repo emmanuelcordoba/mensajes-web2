@@ -48,6 +48,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $deleted_at
+ * @property Carbon|null $anonimizada_at
  * @property-read string|null $color_contraste
  * @property-read Rol|null $rol
  * @property-read MotivoBloqueo|null $motivoBloqueo
@@ -107,6 +108,9 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
             // «desde cualquier lado»; la columna tiene un CHECK que impide el `[]`. Ver
             // `App\Support\IpsPermitidas`.
             'ips_api_permitidas' => 'array',
+            // Cuándo le borraron los datos sin poder sacarle la fila. Ver
+            // `App\Services\AnonimizacionDeCuenta`.
+            'anonimizada_at' => 'datetime',
         ];
     }
 

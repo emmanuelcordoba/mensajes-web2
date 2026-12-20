@@ -8,6 +8,7 @@ use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
 use App\Services\BajaDeCliente;
+use App\Services\BorradoDefinitivoDeCliente;
 use Livewire\Livewire;
 
 /*
@@ -171,4 +172,142 @@ test('the origin filter separates the app from the office', function () {
         ->filterTable('plataforma', 'panel')
         ->assertCanSeeTableRecords([$delPanel])
         ->assertCanNotSeeTableRecords([$deLaApp]);
+});
+
+/*
+| El borrado de los datos, que es lo que estaba roto.
+|
+| El botón ya existía: `EditCliente` ofrecía un `ForceDeleteAction` pelado de Filament.
+| No estaba bloqueado, estaba HABILITADO, porque `ClientePolicy` no tenía método
+| `forceDelete()` y Filament habilita la acción cuando el método falta. Sobre un cliente
+| con pedidos devolvía un 500; sobre uno sin pedidos borraba sin dejar registro.
+|
+| Y después cambió lo que el botón hace: un cliente con pedidos ya no se niega, se
+| desvía. Estos tests fijan los dos finales y el único freno que queda.
+*/
+
+test('un cliente que no arrastra nada pierde la fila desde la pantalla', function () {
+    $cliente = Cliente::factory()->create(['user_id' => null]);
+    $id = $cliente->id;
+    $cliente->delete();
+
+    Livewire::test(EditCliente::class, ['record' => $cliente->getKey()])
+        ->assertActionEnabled('forceDelete')
+        ->callAction('forceDelete');
+
+    expect(Cliente::withTrashed()->find($id))->toBeNull();
+});
+
+test('⚠️ un cliente con pedidos también se puede borrar, y conserva la fila', function () {
+    /*
+    | Éste es el caso que antes daba 500 y después quedó negado. Ahora el botón se ofrece
+    | habilitado y lo que hace es vaciar la fila: el pedido sigue estando, con su cadete
+    | y su valor, y sin el nombre ni el teléfono de la persona.
+    */
+    $cliente = Cliente::factory()->create(['user_id' => null, 'telefono' => '3514445566']);
+    $pedido = Pedido::factory()->create([
+        'cliente_id' => $cliente->id,
+        'telefono' => '3514445566',
+        'direccion' => 'San Martín 450',
+    ]);
+    $cliente->delete();
+
+    Livewire::test(EditCliente::class, ['record' => $cliente->getKey()])
+        ->assertActionEnabled('forceDelete')
+        ->callAction('forceDelete');
+
+    $quedo = Cliente::withTrashed()->find($cliente->id);
+
+    expect($quedo)->not->toBeNull()
+        ->and($quedo->nombre_mostrado)->toBe(BorradoDefinitivoDeCliente::NOMBRE)
+        ->and($pedido->fresh()->telefono)->toBeNull()
+        ->and($pedido->fresh()->direccion)->toBe('San Martín 450');
+});
+
+test('⚠️ el botón está deshabilitado mientras una cuenta de panel lo tenga asignado', function () {
+    // El único freno que queda, y no es historia: es un permiso vigente. El botón se
+    // muestra deshabilitado y con el motivo, no escondido: que desaparezca haría que
+    // alguien lo intente de nuevo mañana.
+    $cliente = Cliente::factory()->create(['user_id' => null]);
+    $cliente->delete();
+    usuarioCon(Rol::EMPLEADO)->update(['cliente_asignado_id' => $cliente->id]);
+
+    Livewire::test(EditCliente::class, ['record' => $cliente->getKey()])
+        ->assertActionVisible('forceDelete')
+        ->assertActionDisabled('forceDelete');
+});
+
+test('⚠️ forzar la llamada sobre un cliente frenado no borra nada', function () {
+    /*
+    | El 500 salía de acá: la acción pelada dejaba subir la excepción de la clave foránea
+    | hasta el navegador. Ahora la autorización corta antes, y la llamada no llega al
+    | borrado.
+    |
+    | ⚠️ Y no se envía ningún aviso, a propósito: Filament ni siquiera ejecuta la acción,
+    | así que el `try` de `BorrarClienteDefinitivamente` no se alcanza por este camino.
+    | Ese `try` cubre otra cosa —que la regla cambie entre que se dibujó la pantalla y se
+    | apretó el botón—, y eso lo fija el test del servicio que llama a `ejecutar()` directo.
+    */
+    $cliente = Cliente::factory()->create(['user_id' => null, 'nombre' => 'Panadería La Esquina']);
+    $cliente->delete();
+    usuarioCon(Rol::EMPLEADO)->update(['cliente_asignado_id' => $cliente->id]);
+
+    Livewire::test(EditCliente::class, ['record' => $cliente->getKey()])
+        ->callAction('forceDelete');
+
+    expect(Cliente::withTrashed()->find($cliente->id)->nombre)->toBe('Panadería La Esquina');
+});
+
+test('an employee cannot force delete a client', function () {
+    // El mismo recorte que la baja: `clientes.destroy` suma `rol:admin` encima. Ver SEC-4.
+    $this->actingAs(usuarioCon(Rol::EMPLEADO));
+
+    $cliente = Cliente::factory()->create();
+    $cliente->delete();
+
+    Livewire::test(EditCliente::class, ['record' => $cliente->getKey()])
+        ->assertActionDisabled('forceDelete');
+});
+
+test('⚠️ el botón deshabilitado dice el motivo real, y no «sólo un administrador»', function () {
+    /*
+    | El bug que apareció probando: un ADMINISTRADOR que no podía borrar leía «Sólo un
+    | administrador puede borrar un cliente definitivamente.». El motivo estaba bien
+    | calculado por la política; lo pisaba el `authorizationMessage()` fijo de la acción,
+    | porque `getAuthorizationResponseWithMessage()` reemplaza el mensaje de la `Response`
+    | siempre que haya uno puesto, no sólo cuando falta.
+    |
+    | Mentir sobre el motivo es peor que no darlo: manda a la persona a revisar sus
+    | permisos en vez de a desasignar el cliente.
+    */
+    $cliente = Cliente::factory()->create(['user_id' => null]);
+    $cliente->delete();
+    usuarioCon(Rol::EMPLEADO)->update(['cliente_asignado_id' => $cliente->id]);
+
+    $mensaje = Livewire::test(EditCliente::class, ['record' => $cliente->getKey()])
+        ->instance()
+        ->getAction('forceDelete')
+        ->getAuthorizationResponseWithMessage()
+        ->message();
+
+    expect($mensaje)
+        ->toContain('asignado a 1 cuenta de panel')
+        ->not->toContain('administrador');
+});
+
+test('y cuando el freno sí es el rol, lo dice', function () {
+    // El respaldo del cierre: `porQueNo()` no tiene nada que decir sobre un cliente que
+    // se puede borrar, y el único freno que queda es quien pide.
+    $this->actingAs(usuarioCon(Rol::EMPLEADO));
+
+    $cliente = Cliente::factory()->create(['user_id' => null]);
+    $cliente->delete();
+
+    $mensaje = Livewire::test(EditCliente::class, ['record' => $cliente->getKey()])
+        ->instance()
+        ->getAction('forceDelete')
+        ->getAuthorizationResponseWithMessage()
+        ->message();
+
+    expect($mensaje)->toContain('administrador');
 });

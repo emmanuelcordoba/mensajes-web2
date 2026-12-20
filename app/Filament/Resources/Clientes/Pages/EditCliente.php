@@ -2,11 +2,11 @@
 
 namespace App\Filament\Resources\Clientes\Pages;
 
+use App\Filament\Resources\Clientes\Actions\BorrarClienteDefinitivamente;
 use App\Filament\Resources\Clientes\ClienteResource;
 use App\Models\Cliente;
 use App\Services\CuentaDeCliente;
 use Filament\Actions\DeleteAction;
-use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\RestoreAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
@@ -36,7 +36,14 @@ class EditCliente extends EditRecord
     {
         return [
             DeleteAction::make(),
-            ForceDeleteAction::make(),
+            /*
+            | ⚠️ **Acá había un `ForceDeleteAction::make()` pelado, y era un 500 esperando.**
+            | Filament habilita la acción cuando la policy existe pero le falta el método,
+            | así que el botón se ofrecía sin guarda, sin advertencia y sin dejar registro:
+            | sobre un cliente con pedidos reventaba contra la clave foránea, y sobre uno
+            | sin pedidos borraba. Ver `BorrarClienteDefinitivamente`.
+            */
+            BorrarClienteDefinitivamente::make(),
             RestoreAction::make(),
         ];
     }

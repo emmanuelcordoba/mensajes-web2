@@ -2,13 +2,13 @@
 
 namespace App\Filament\Resources\Users\Pages;
 
+use App\Filament\Resources\Users\Actions\BorrarDefinitivamente;
 use App\Filament\Resources\Users\Actions\EmitirCredencial;
 use App\Filament\Resources\Users\UserResource;
 use App\Models\User;
 use App\Support\InvitacionDeCuenta;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
-use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\RestoreAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
@@ -25,7 +25,13 @@ class EditUser extends EditRecord
             // que ya tiene, así que es donde uno va a querer rotarlas.
             EmitirCredencial::make(),
             DeleteAction::make(),
-            ForceDeleteAction::make(),
+            /*
+            | ⚠️ La misma acción que el listado, y no el `ForceDeleteAction` pelado que
+            | estaba acá. La policy ya lo cubría —`UserPolicy::forceDelete()` existe—, así
+            | que no reventaba; lo que faltaba era la advertencia que enumera lo que
+            | desaparece. Dos pantallas, una sola advertencia.
+            */
+            BorrarDefinitivamente::make(),
             RestoreAction::make(),
         ];
     }

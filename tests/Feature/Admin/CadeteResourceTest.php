@@ -190,3 +190,52 @@ test('the listing and the rule agree on whether a cadete can be given up', funct
 
     expect($sePuede->refresh()->trashed())->toBeTrue();
 });
+
+/*
+| Recuperar un cadete, que estaba abierto para cualquiera.
+|
+| ⚠️ **`CadetePolicy` no tenía `restore()`, y eso no bloqueaba: habilitaba.** Filament
+| permite la acción cuando la policy existe pero le falta el método, así que el
+| `RestoreAction` del listado y el de la edición se ofrecían a cualquiera que llegara a la
+| pantalla: un empleado podía recuperar un cadete que no habría podido dar de baja.
+|
+| Los tests van contra la PANTALLA y no contra la policy, porque lo que falló fue la
+| pantalla ofreciendo algo, no la regla contestando mal.
+*/
+
+test('⚠️ an employee cannot restore a cadete they could not have given up', function () {
+    $cadete = Cadete::factory()->create();
+    $cadete->delete();
+
+    $this->actingAs(usuarioCon(Rol::EMPLEADO));
+
+    Livewire::test(ListCadetes::class)
+        ->filterTable('trashed', true)
+        /*
+        | ⚠️ OCULTA, no deshabilitada: el `RestoreAction` pelado de Filament se esconde
+        | cuando la policy niega. La acción de borrado definitivo que escribimos nosotros
+        | hace lo contrario a propósito —se muestra deshabilitada, con el motivo— porque
+        | allá el motivo es un dato que se puede ir a arreglar; acá es el rol, y no.
+        */
+        ->assertTableActionHidden('restore', $cadete);
+
+    /*
+    | ⚠️ Y no se prueba forzando la llamada, porque no se puede: `callTableAction()`
+    | también exige que la acción esté visible, así que sobre una oculta falla por el
+    | andamio y no por la regla. Lo que cierra la puerta es el Gate, y lo que este test
+    | fija es que la pantalla no la ofrezca —que es lo que estaba mal—.
+    */
+    expect($cadete->refresh()->trashed())->toBeTrue();
+});
+
+test('an admin can restore a cadete', function () {
+    // El `beforeEach` ya entra como admin: es el mismo rol que da de baja.
+    $cadete = Cadete::factory()->create();
+    $cadete->delete();
+
+    Livewire::test(ListCadetes::class)
+        ->filterTable('trashed', true)
+        ->callTableAction('restore', $cadete);
+
+    expect($cadete->refresh()->trashed())->toBeFalse();
+});

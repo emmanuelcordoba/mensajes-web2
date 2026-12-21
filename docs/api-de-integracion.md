@@ -114,7 +114,7 @@ formas**:
 **Por texto** — la normal:
 
 ```json
-"direccion_origen": "San Luis 312",
+"direccion_origen": "San Luis 514",
 "localidad_origen": "San Miguel de Tucumán"
 ```
 
@@ -156,7 +156,7 @@ Permiso: `pedidos:cotizar`. **No crea nada**, así que se puede llamar las veces
 
 ```json
 {
-    "direccion_origen": "San Luis 312",
+    "direccion_origen": "San Luis 514",
     "localidad_origen": "San Miguel de Tucumán",
     "direccion_destino": "Muñecas 500",
     "localidad_destino": "San Miguel de Tucumán",
@@ -203,7 +203,7 @@ Permiso: `pedidos:crear`. Cotiza y crea en una sola llamada.
 
 ```json
 {
-    "direccion_origen": "San Luis 312",
+    "direccion_origen": "San Luis 514",
     "localidad_origen": "San Miguel de Tucumán",
     "direccion_destino": "Muñecas 500",
     "localidad_destino": "San Miguel de Tucumán",
@@ -269,7 +269,7 @@ guarda.
         "referencia_externa": "ORD-7781",
         "estado": "Aceptado",
         "origen": "Panadería La Esquina",
-        "direccion_origen": "San Luis 312, San Miguel de Tucumán",
+        "direccion_origen": "San Luis 514, San Miguel de Tucumán",
         "destino": "Ana Gómez",
         "direccion_destino": "Muñecas 500, San Miguel de Tucumán",
         "destino_telefono": "3815551234",
@@ -496,7 +496,7 @@ curl -X POST https://mensajescadeteria.com/api/clientesapi/pedidos/cotizar \
   -H "Content-Type: application/json" \
   -H "Accept: application/json" \
   -d '{
-    "direccion_origen": "San Luis 312",
+    "direccion_origen": "San Luis 514",
     "localidad_origen": "San Miguel de Tucumán",
     "direccion_destino": "Muñecas 500",
     "localidad_destino": "San Miguel de Tucumán"
@@ -508,7 +508,7 @@ curl -X POST https://mensajescadeteria.com/api/clientesapi/pedidos \
   -H "Content-Type: application/json" \
   -H "Accept: application/json" \
   -d '{
-    "direccion_origen": "San Luis 312",
+    "direccion_origen": "San Luis 514",
     "localidad_origen": "San Miguel de Tucumán",
     "direccion_destino": "Muñecas 500",
     "localidad_destino": "San Miguel de Tucumán",

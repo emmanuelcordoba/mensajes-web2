@@ -1,5 +1,6 @@
 <?php
 
+use App\Filament\Resources\Clientes\Schemas\ClienteForm;
 use App\Filament\Resources\Users\Pages\CreateUser;
 use App\Filament\Resources\Users\Pages\EditUser;
 use App\Filament\Resources\Users\Pages\ListUsers;
@@ -8,6 +9,7 @@ use App\Models\Pedido;
 use App\Models\Rol;
 use App\Models\User;
 use App\Notifications\InvitacionParaElegirContrasena;
+use Filament\Forms\Components\Field;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
@@ -327,4 +329,74 @@ test('⚠️ y el botón deshabilitado dice el motivo real, no «sólo un admini
         ->filterTable('trashed', true)
         ->assertTableActionDisabled('forceDelete', $deBaja)
         ->assertSee('2 pedidos');
+});
+
+test('⚠️ el cliente se puede dar de alta sin salir del formulario de la cuenta', function () {
+    /*
+    | Es el agujero que tenía la pantalla: la cuenta no se guarda sin cliente y el buscador
+    | sólo encuentra los que ya existen, así que con el cliente sin cargar había que irse a
+    | Clientes y volver a empezar. El camino entero, de una: se crea el cliente desde el
+    | modal del select y con ese id se guarda la cuenta.
+    */
+    Livewire::test(CreateUser::class)
+        ->fillForm(['rol_id' => idDelRol(Rol::CLIENTE_API)])
+        ->assertFormFieldVisible('cliente_asignado_id')
+        ->callFormComponentAction('cliente_asignado_id', 'createOption', [
+            'nombre' => 'Farmacia del Centro',
+            'direccion' => 'San Luis 514',
+            'telefono' => '3815551234',
+            'nombre_empleado' => 'Marcela',
+        ])
+        ->assertHasNoFormComponentActionErrors()
+        ->fillForm([
+            'name' => 'La integración',
+            'email' => 'integracion@mensajes.test',
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $cliente = Cliente::query()->where('nombre', 'Farmacia del Centro')->sole();
+
+    expect($cliente->direccion)->toBe('San Luis 514')
+        ->and($cliente->telefono)->toBe('3815551234')
+        ->and($cliente->nombre_empleado)->toBe('Marcela')
+        // ⚠️ El número no se pidió y aun así está: lo puso `clientes_numero_seq`. Si algún
+        // día el alta rápida lo pide, la secuencia deja de avanzar y el alta que falla es
+        // la de otro cliente.
+        ->and($cliente->numero)->toBeGreaterThan(0)
+        // Columna generada por PostgreSQL. Ver LeeLoQueEscribeLaBase.
+        ->and($cliente->nombre_mostrado)->toBe('Farmacia del Centro');
+
+    expect(User::query()->where('name', 'La integración')->sole()->cliente_asignado_id)
+        ->toBe($cliente->id);
+});
+
+test('⚠️ el alta rápida no pide el número, y pide exactamente los campos del cliente', function () {
+    /*
+    | ⚠️ Esto fija por qué los campos salen de un método propio y no de la sección entera
+    | de `ClienteForm`: ahí `numero` está con `visibleOn('edit')`, y adentro de un modal
+    | abierto desde la **edición** de una cuenta la operación es `edit`, así que se habría
+    | mostrado justo donde no va. El número lo asigna la secuencia.
+    |
+    | Y de paso fija los cuatro campos: es la lista que /panel valida en
+    | `GuardarClienteRequest`, y si acá se agrega uno que allá no está, las dos altas de
+    | cliente se separan.
+    */
+    $nombres = array_map(
+        fn (Field $campo): string => $campo->getName(),
+        ClienteForm::camposDelCliente(),
+    );
+
+    expect($nombres)->toBe(['nombre', 'direccion', 'telefono', 'nombre_empleado']);
+});
+
+test('un empleado también puede dar de alta el cliente desde ahí', function () {
+    // El botón se dibuja según `ClientePolicy::create`, que hoy es el mismo permiso que
+    // ver clientes: admin y empleado. El día que se recorte, el botón desaparece en vez
+    // de contestar 403.
+    $this->actingAs(usuarioCon(Rol::EMPLEADO));
+
+    Livewire::test(CreateUser::class)
+        ->fillForm(['rol_id' => idDelRol(Rol::CLIENTE_API)])
+        ->assertFormComponentActionVisible('cliente_asignado_id', 'createOption');
 });

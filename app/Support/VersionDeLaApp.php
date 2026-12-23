@@ -38,4 +38,29 @@ class VersionDeLaApp
 
         return $limpia === '' ? null : mb_substr($limpia, 0, self::LARGO_MAXIMO);
     }
+
+    /**
+     * Si esta versión llega al piso que se le pide.
+     *
+     * ⚠️ **Se compara como versión y no como texto.** `'2.3.9' >= '2.3.14'` es verdadero para
+     * PHP, porque compara carácter por carácter y el 9 es mayor que el 1. Para un piso de
+     * versión eso es exactamente al revés de lo que hace falta, así que va `version_compare`,
+     * que además entiende las prereleases: `2.4.0-beta` es menor que `2.4.0`.
+     *
+     * ⚠️ **Null no llega a ningún piso.** Es lo que mandan las versiones anteriores a la
+     * 2.3.14, que son justo las que un piso quiere sacar de la calle. También es lo que llega
+     * de cualquier cosa que no sea la app, y eso tampoco tiene por qué pasar.
+     *
+     * ⚠️ **Y lo que no se entiende tampoco llega**, a propósito: si la cabecera no empieza con
+     * un número, `version_compare` igual devolvería algo —comparando pedazos de texto— y eso
+     * sería un piso que a veces deja pasar lo que no entendió. Falla cerrado.
+     */
+    public static function esAlMenos(?string $version, string $piso): bool
+    {
+        if ($version === null || preg_match('/^\d+(\.\d+)*/', $version) !== 1) {
+            return false;
+        }
+
+        return version_compare($version, $piso, '>=');
+    }
 }

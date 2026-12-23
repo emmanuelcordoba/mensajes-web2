@@ -89,7 +89,23 @@ Route::post('errors', [ErrorLogController::class, 'store'])->name('api.errors.st
 | de clientes, que se registran solas. Sin esto, el token de un cliente entraba a los
 | endpoints del cadete. Ver SEC-13.
 */
-Route::middleware(['auth:sanctum', 'rol:cadete'])->group(function () {
+
+/*
+| ⚠️ Y `version:cadete` mira QUÉ VERSIÓN está hablando: por debajo del piso de
+| `config/api.php` contesta 426. **Viene apagado**, así que hoy no cambia nada; el día que se
+| suba, todo este grupo queda afuera de una vez.
+|
+| ⚠️ **Va en el grupo entero y no en algunas rutas, a propósito.** Dejar `pedidos/finalizar`
+| abierto y bloquear `getcadete` da una app rota con pasos de más: sin refrescar la pantalla
+| principal el cadete no ve siquiera el botón de finalizar. Si la versión hay que sacarla de
+| la calle, se saca, y el pedido que estaba encima se reasigna desde el panel.
+|
+| ⚠️ El login, la postulación, la contraseña y `errors` quedan afuera porque están más
+| arriba, y eso también es a propósito: a quien no puede entrar no hay dónde mostrarle el
+| mensaje, y `errors` es por donde uno se entera de lo que pasó. Ver
+| `VerificarVersionDeLaApp`.
+*/
+Route::middleware(['auth:sanctum', 'rol:cadete', 'version:cadete'])->group(function () {
     Route::get('getcadete', [CadeteController::class, 'getCadete'])->name('api.cadete-app.v1.cadete');
     Route::get('cambiarestado', [CadeteController::class, 'cambiarEstado'])->name('api.cadete-app.v1.estado');
     Route::post('actualizarubicacion', [CadeteController::class, 'actualizarUbicacion'])->name('api.cadete-app.v1.ubicacion');

@@ -4,6 +4,7 @@ use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\VerificarIpDeLaApi;
 use App\Http\Middleware\VerificarRol;
+use App\Http\Middleware\VerificarVersionDeLaApp;
 use App\Models\User;
 use App\Support\ErroresDeLaApiDeIntegracion;
 use App\Support\VersionDeLaApp;
@@ -90,10 +91,19 @@ return Application::configure(basePath: dirname(__DIR__))
         | cuenta sin lista pasa igual que antes. Va después de `auth:sanctum` en el grupo,
         | que es lo que lo hace tener algo que mirar. Ver `VerificarIpDeLaApi`.
         */
+        /*
+        | Y el cuarto, que mira QUÉ VERSIÓN de la app está hablando.
+        |
+        | `version:cadete` lee el piso de `config/api.php` y contesta 426 por debajo de él. Es
+        | una palanca de emergencia y **viene apagada**: sin piso configurado no mira nada. Ver
+        | `VerificarVersionDeLaApp`, que explica por qué el login queda afuera y por qué el
+        | mensaje está escrito para que lo lea el cadete.
+        */
         $middleware->alias([
             'rol' => VerificarRol::class,
             'permisos' => CheckAbilities::class,
             'ip' => VerificarIpDeLaApi::class,
+            'version' => VerificarVersionDeLaApp::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

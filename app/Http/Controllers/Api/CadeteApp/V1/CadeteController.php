@@ -11,6 +11,7 @@ use App\Http\Resources\Api\CadeteApp\V1\UsuarioDeLaApp;
 use App\Models\Cadete;
 use App\Models\Rol;
 use App\Models\User;
+use App\Services\DispositivoDelCadete;
 use App\Services\HistorialDelCadete;
 use App\Services\IngresoALaColaDesdeLaApp;
 use App\Services\PerfilDelCadete;
@@ -93,6 +94,25 @@ class CadeteController extends ControladorDeLaApp
         }
 
         RateLimiter::clear($clave);
+
+        /*
+        | ⚠️ **Un solo teléfono por cadete, y acá se hace cumplir.** `cadetes.fcm_token` es
+        | una sola columna, así que el sistema YA asumía un aparato a la vez: entrar en otro
+        | dejaba al anterior sin avisos de pedidos. Pero su sesión seguía viva, así que
+        | seguía pudiendo ponerse activo y mandar ubicación —lo peor de los dos mundos, y
+        | sin que nadie se enterara de ninguna de las dos cosas.
+        |
+        | ⚠️ **Antes de emitir el token nuevo.** Al revés se borra el recién creado.
+        |
+        | ⚠️ Y el teléfono que queda afuera se entera con un 401 pelado: las versiones
+        | publicadas no saben explicarlo. Está decidido así a sabiendas; el mensaje que se
+        | entienda necesita un release de la app. Ver `DispositivoDelCadete`.
+        */
+        DispositivoDelCadete::dejarUnaSolaSesion($usuario);
+
+        // Desde qué teléfono entró. Es el único momento en que se sabe seguro que la app
+        // está arrancando de cero en ese aparato.
+        DispositivoDelCadete::anotarYGuardar($usuario->cadete, $request);
 
         // ⚠️ El token se emite y se devuelve, pero no se guarda en la fila del usuario. En
         // el sistema viejo `api_token` guardaba el JWT en texto plano: quien leyera la
@@ -188,6 +208,18 @@ class CadeteController extends ControladorDeLaApp
         // modelos están declaradas como `Illuminate\Support\Carbon`. Es lo mismo que hace
         // `ActividadCadete::cerrar()`.
         $cadete->ubicacion_actualizada_en = Carbon::now();
+
+        /*
+        | ⚠️ **Acá y no sólo en el login, porque si no la adopción de una versión nueva no
+        | se ve hasta que cada cadete vuelva a entrar**, y el que deja la app abierta todo
+        | el turno no vuelve a entrar nunca. Éste es el pedido más frecuente del sistema, así
+        | que es donde antes se nota que un teléfono actualizó.
+        |
+        | ⚠️ **Y no cuesta una consulta**: escribe sobre el mismo modelo, antes del `save()`
+        | que ya estaba. Por eso el servicio no guarda nada por su cuenta.
+        */
+        DispositivoDelCadete::anotar($cadete, $request);
+
         $cadete->save();
 
         return response()->json(['ok' => true]);

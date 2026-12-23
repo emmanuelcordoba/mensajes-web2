@@ -5,7 +5,9 @@ namespace App\Filament\Resources\Cadetes\Schemas;
 use App\Models\Cadete;
 use App\Support\FechaDeNacimiento;
 use App\Support\PinDeCadete;
+use Carbon\CarbonInterface;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -175,6 +177,57 @@ class CadeteForm
                     ->visibleOn('create')
                     ->description('Se crea junto con el cadete. Para cambiarla después, se edita la cuenta desde Usuarios.'),
 
+                /*
+                | ⚠️ **Sólo se mira, no se edita, y por eso son `Placeholder` y no campos.**
+                | Esto lo escribe el teléfono en cada pedido a la API: un `TextInput` aquí
+                | prometería que se puede corregir, y lo que se escribiera se perdería en la
+                | siguiente ubicación que mande la app.
+                |
+                | ⚠️ **Y nada de esto prueba nada.** Lo manda el cliente; un APK modificado
+                | informa el modelo que quiera. Sirve para soporte y para saber quién
+                | actualizó. Ver `DispositivoDelCadete`.
+                */
+                Section::make('El teléfono')
+                    ->columns(2)
+                    ->collapsed()
+                    ->visibleOn('edit')
+                    ->description('Lo que informa la app en cada pedido. Se actualiza solo.')
+                    ->components([
+                        Placeholder::make('dispositivo_modelo')
+                            ->label('Modelo')
+                            ->content(fn (?Cadete $record): string => $record->dispositivo_modelo ?? self::SIN_DATO),
+
+                        Placeholder::make('dispositivo_sistema')
+                            ->label('Sistema')
+                            ->content(fn (?Cadete $record): string => $record->dispositivo_sistema ?? self::SIN_DATO),
+
+                        Placeholder::make('version_app')
+                            ->label('Versión de la app')
+                            // ⚠️ Vacío no es «no tiene»: es una app anterior a la 2.3.14,
+                            // que no manda la cabecera. Decirlo acá evita que alguien lea
+                            // el blanco como un teléfono sin app.
+                            ->content(fn (?Cadete $record): string => $record->version_app
+                                ?? 'Anterior a la 2.3.14')
+                            ->helperText('Desde la 2.3.14 la app la informa en cada pedido.'),
+
+                        Placeholder::make('dispositivo_visto_primero_at')
+                            ->label('Con este teléfono desde')
+                            ->content(fn (?Cadete $record): string => self::cuando($record?->dispositivo_visto_primero_at)),
+
+                        Placeholder::make('dispositivo_visto_ultimo_at')
+                            ->label('Último pedido')
+                            ->content(fn (?Cadete $record): string => self::cuando($record?->dispositivo_visto_ultimo_at)),
+
+                        Placeholder::make('dispositivo_user_agent')
+                            ->label('User-Agent')
+                            ->columnSpanFull()
+                            ->content(fn (?Cadete $record): string => $record->dispositivo_user_agent ?? self::SIN_DATO)
+                            // Está a la vista porque es la única forma de darse cuenta de
+                            // que el parser dejó de entender la cadena: si el modelo y el
+                            // sistema están vacíos y esto no, el que cambió es el formato.
+                            ->helperText('La cadena cruda, tal como llegó.'),
+                    ]),
+
                 Section::make('Observaciones')
                     ->collapsed()
                     ->components([
@@ -184,5 +237,20 @@ class CadeteForm
                             ->columnSpanFull(),
                     ]),
             ]);
+    }
+
+    /** Lo que se muestra donde el teléfono todavía no informó nada. */
+    public const SIN_DATO = 'Sin datos';
+
+    /**
+     * Una fecha como la lee una persona, o el aviso de que no hay.
+     *
+     * ⚠️ `CarbonInterface` y no `Carbon`: el cast devuelve `CarbonImmutable`, porque lo
+     * pone `AppServiceProvider::configureDefaults()`. Con `Carbon` a secas esto tira un
+     * `TypeError` al abrir la ficha, y lo encontró el test de la pantalla.
+     */
+    protected static function cuando(?CarbonInterface $momento): string
+    {
+        return $momento?->format('d/m/Y H:i') ?? self::SIN_DATO;
     }
 }

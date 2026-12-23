@@ -63,6 +63,12 @@ use Illuminate\Support\Facades\DB;
  * @property bool|null $ubicacion_simulada ⚠️ NULL es «la app no lo informa»; false, «la
  *                                         app dice que la posición es real». No son lo mismo.
  * @property string|null $fcm_token
+ * @property string|null $dispositivo_modelo ⚠️ Lo dice el teléfono: no prueba nada.
+ * @property string|null $dispositivo_sistema
+ * @property string|null $dispositivo_user_agent la cadena cruda, por si el parser se queda mudo
+ * @property string|null $version_app NULL es «no manda la cabecera», o sea anterior a la 2.3.14
+ * @property Carbon|null $dispositivo_visto_primero_at ⚠️ De ESTE teléfono, no del cadete
+ * @property Carbon|null $dispositivo_visto_ultimo_at
  * @property int|null $orden_cola
  * @property Carbon|null $fecha_inicio
  * @property Carbon|null $fecha_vencimiento
@@ -238,6 +244,8 @@ class Cadete extends Model
             'orden_cola' => 'integer',
             'tiene_monto_semanal_personal' => 'boolean',
             'ubicacion_simulada' => 'boolean',
+            'dispositivo_visto_primero_at' => 'datetime',
+            'dispositivo_visto_ultimo_at' => 'datetime',
         ];
     }
 

@@ -74,7 +74,13 @@ function pegarleALaApi(string $token, ?string $version): TestResponse
 
 test('⚠️ sin piso configurado no se mira nada, que es como está hoy', function () {
     // Es el estado normal del sistema. Si esto falla, el piso se prendió solo.
-    expect(config(CLAVE_DEL_PISO))->toBeNull();
+    //
+    // ⚠️ `toBeEmpty()` y no `toBeNull()`: «apagado» tiene DOS representaciones según de
+    // dónde venga el entorno. Sin la clave en el `.env`, `env()` devuelve null; con la clave
+    // declarada y sin valor —que es como la trae `.env.example`, y por lo tanto como queda
+    // en CI— devuelve string vacío. El middleware acepta las dos (`! is_string($piso) ||
+    // $piso === ''`), así que lo que se afirma acá es que está apagado, no de qué forma.
+    expect(config(CLAVE_DEL_PISO))->toBeEmpty();
 
     $token = elTokenDeUnCadeteDelPiso();
 

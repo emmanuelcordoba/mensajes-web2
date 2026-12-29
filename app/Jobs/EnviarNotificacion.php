@@ -39,6 +39,13 @@ use Throwable;
  * ⚠️ **Los valores de `data` viajan como texto**, que es lo único que FCM acepta ahí: un id
  * numérico llega al teléfono como `"1234"`. La app lo lee como texto.
  *
+ * ⚠️ **El canal manda sobre el sonido, no el payload.** En Android 8 y posteriores el
+ * sonido y la importancia los define el canal de notificación, que vive en la app;
+ * `android.notification.sound` se ignora. Por eso acá sólo viaja el `channel_id`: es el
+ * servidor diciendo *por cuál* de los canales que la app declaró tiene que entrar el
+ * aviso, no con qué sonido. Si el id no existe en el teléfono, Firebase cae en su canal
+ * de respaldo y el aviso llega igual, con el sonido de siempre.
+ *
  * ⚠️ **El certificado se verifica**, que es lo que el cliente HTTP hace por omisión. En el
  * sistema viejo estaba apagado a mano y se arregló: cualquiera en el camino podía hacerse
  * pasar por Google y quedarse con el token de la cuenta de servicio, que viaja en la
@@ -57,6 +64,9 @@ class EnviarNotificacion implements ShouldQueue
     /**
      * @param  array<string, string>  $datos  Lo que el aviso lleva adentro para que la app
      *                                        sepa a dónde ir. Ver el comentario de arriba.
+     * @param  string|null  $canal  El canal de notificación de Android por el que tiene que
+     *                              entrar el aviso. Nulo = el que la app haya declarado por
+     *                              omisión en su manifiesto.
      */
     public function __construct(
         public string $token,
@@ -64,6 +74,7 @@ class EnviarNotificacion implements ShouldQueue
         public string $cuerpo,
         public ?string $tipo = null,
         public array $datos = [],
+        public ?string $canal = null,
     ) {}
 
     public function handle(): void
@@ -112,6 +123,20 @@ class EnviarNotificacion implements ShouldQueue
                 'body' => $this->cuerpo,
             ],
         ];
+
+        if ($this->canal !== null) {
+            $mensaje['android'] = [
+                // Que Android lo despierte aunque esté en Doze. Un aviso de prioridad
+                // normal se puede quedar esperando a la próxima ventana de
+                // mantenimiento, que con la pantalla apagada son minutos, y un pedido
+                // que se avisa cinco minutos tarde ya se perdió: el reloj para
+                // confirmarlo es de cinco.
+                'priority' => 'high',
+                'notification' => [
+                    'channel_id' => $this->canal,
+                ],
+            ];
+        }
 
         $data = $this->datos;
 

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Users\Schemas;
 
+use App\Filament\Resources\Clientes\Schemas\ClienteForm;
 use App\Models\Cliente;
 use App\Models\MotivoBloqueo;
 use App\Models\Rol;
@@ -17,6 +18,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rules\Password;
 
 /**
@@ -144,6 +146,45 @@ class UserForm
                             // Sin preload: son más de nueve mil clientes.
                             ->searchable(['numero', 'nombre_mostrado'])
                             ->preload(false)
+                            /*
+                            | ⚠️ **El alta de acá adentro, porque sin ella el formulario es
+                            | un callejón sin salida.** Una cuenta de integración o
+                            | restringida no se guarda sin cliente, y el buscador de arriba
+                            | sólo encuentra los que ya existen: si el cliente todavía no
+                            | estaba cargado había que irse a Clientes, darlo de alta y
+                            | volver a empezar el formulario desde cero.
+                            |
+                            | Lo mismo ya existía en /panel desde el alta de cuentas de
+                            | React —`nuevo-cliente.tsx` contra `POST /panel/clientes/rapido`—
+                            | y en /admin no, porque es otro panel. Los campos se piden
+                            | prestados a `ClienteForm` para que no haya dos formularios de
+                            | cliente adentro de Filament.
+                            |
+                            | ⚠️ Devolver `null` es lo que **saca** el botón: el día que la
+                            | política de clientes se recorte y esta persona no pueda darlos
+                            | de alta, no va a ver un botón que contesta 403. Hoy los dos
+                            | permisos coinciden —admin y empleado— y por eso no se nota.
+                            */
+                            ->createOptionForm(fn (): ?array => Gate::allows('create', Cliente::class)
+                                ? ClienteForm::camposDelCliente()
+                                : null)
+                            ->createOptionModalHeading('Nuevo cliente')
+                            // ⚠️ El alta va a mano y no por asignación masiva: `numero` y
+                            // `nombre_mostrado` los escribe PostgreSQL —ver
+                            // `LeeLoQueEscribeLaBase`— y el resto de las columnas del
+                            // cliente no tiene nada que hacer en este formulario.
+                            ->createOptionUsing(function (array $data): int {
+                                Gate::authorize('create', Cliente::class);
+
+                                $cliente = new Cliente;
+                                $cliente->nombre = (string) $data['nombre'];
+                                $cliente->direccion = (string) $data['direccion'];
+                                $cliente->telefono = (string) $data['telefono'];
+                                $cliente->nombre_empleado = $data['nombre_empleado'] ?? null;
+                                $cliente->save();
+
+                                return $cliente->getKey();
+                            })
                             // Significa algo para dos roles. Para el resto la columna queda
                             // en null, que es lo que corresponde.
                             ->visible(fn (Get $get): bool => self::necesitaClienteAsignado($get('rol_id')))

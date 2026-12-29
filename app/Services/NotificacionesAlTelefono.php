@@ -25,12 +25,42 @@ use App\Models\MotivoBloqueo;
  */
 class NotificacionesAlTelefono
 {
+    /**
+     * El canal de Android por el que entra el aviso de pedido asignado, con su sonido
+     * propio y sonando más fuerte y más largo que el resto.
+     *
+     * ⚠️ **Tiene que coincidir con `CANAL_DE_PEDIDOS` en la app del cadete**, en
+     * `src/app/services/notificaciones.service.ts`. Si no coincide, el aviso llega
+     * igual —Firebase cae en su canal de respaldo— pero con el sonido corto de antes,
+     * y nadie se entera de que se rompió salvo por la queja de los cadetes.
+     *
+     * ⚠️ **Lleva número de versión porque Android congela el sonido de un canal cuando
+     * lo crea.** Cambiar el sonido obliga a un id nuevo, acá y allá a la vez. Y el id
+     * nuevo sólo existe en los teléfonos que ya instalaron la versión que lo crea: un
+     * cadete con la app vieja va a seguir cayendo en el canal de respaldo hasta que
+     * actualice. Por eso esto se puede desplegar antes que la app sin romper nada.
+     */
+    public const CANAL_DE_PEDIDOS = 'pedidos_v1';
+
     // ----------------------------------------------------------------- al cadete
 
-    /** Le tocó un pedido. */
+    /**
+     * Le tocó un pedido.
+     *
+     * ⚠️ **Es el único aviso que pide un canal.** Los otros cinco que le llegan al cadete
+     * caen en el canal general que la app declara en su manifiesto, y suenan como
+     * siempre. Es a propósito: el sonido fuerte tiene que significar una sola cosa, o
+     * en una semana el cadete lo ignora igual que al corto.
+     */
     public static function nuevoPedido(?string $token): void
     {
-        self::mandar($token, 'Nuevo pedido', 'Te acaban de asignar un nuevo pedido', 'nuevo-pedido');
+        self::mandar(
+            $token,
+            'Nuevo pedido',
+            'Te acaban de asignar un nuevo pedido',
+            'nuevo-pedido',
+            canal: self::CANAL_DE_PEDIDOS,
+        );
     }
 
     /** La central le escribió por el chat. */
@@ -124,6 +154,9 @@ class NotificacionesAlTelefono
      *
      * @param  int|null  $pedidoId  El pedido del que habla el aviso, cuando habla de uno. Viaja
      *                              como texto, que es lo único que FCM lleva en `data`.
+     * @param  string|null  $canal  El canal de Android por el que tiene que entrar. Nulo —que
+     *                              es casi siempre— deja que entre por el que la app declara
+     *                              por omisión.
      */
     protected static function mandar(
         ?string $token,
@@ -131,6 +164,7 @@ class NotificacionesAlTelefono
         string $cuerpo,
         ?string $tipo = null,
         ?int $pedidoId = null,
+        ?string $canal = null,
     ): void {
         if ($token === null || trim($token) === '') {
             return;
@@ -138,6 +172,6 @@ class NotificacionesAlTelefono
 
         $datos = $pedidoId !== null ? ['pedido' => (string) $pedidoId] : [];
 
-        EnviarNotificacion::dispatch($token, $titulo, $cuerpo, $tipo, $datos)->afterCommit();
+        EnviarNotificacion::dispatch($token, $titulo, $cuerpo, $tipo, $datos, $canal)->afterCommit();
     }
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Resources\Cadetes\Pages\CreateCadete;
+use App\Filament\Resources\Cadetes\Pages\EditCadete;
 use App\Filament\Resources\Cadetes\Pages\ListCadetes;
 use App\Models\Cadete;
 use App\Models\Mensaje;
@@ -238,4 +239,72 @@ test('an admin can restore a cadete', function () {
         ->callTableAction('restore', $cadete);
 
     expect($cadete->refresh()->trashed())->toBeFalse();
+});
+
+// ----------------------------------------------------------------- el teléfono
+
+test('⚠️ el teléfono se ve en la ficha, y no se puede editar', function () {
+    /*
+    | Son `Placeholder`, no campos: esto lo escribe el teléfono en cada pedido a la API, así
+    | que un `TextInput` prometería una corrección que la siguiente ubicación se lleva
+    | puesta. El test lo fija desde la pantalla, que es donde se rompería.
+    */
+    $cadete = Cadete::factory()->create();
+
+    $cadete->forceFill([
+        'dispositivo_modelo' => 'SM-A556E',
+        'dispositivo_sistema' => 'Android 17',
+        'dispositivo_user_agent' => 'Dalvik/2.1.0 (Linux; U; Android 17; SM-A556E Build/CP2A.260605.016)',
+        'version_app' => '2.3.19',
+        'dispositivo_visto_primero_at' => '2026-12-01 10:00:00',
+        'dispositivo_visto_ultimo_at' => '2026-12-23 09:30:00',
+    ])->save();
+
+    Livewire::test(EditCadete::class, ['record' => $cadete->getRouteKey()])
+        ->assertSuccessful()
+        ->assertSee('SM-A556E')
+        ->assertSee('Android 17')
+        ->assertSee('2.3.19')
+        // El crudo está a la vista a propósito: si el modelo queda vacío y esto no, el que
+        // dejó de entender la cadena es el parser.
+        ->assertSee('Build/CP2A.260605.016')
+        // Y no son campos: nada de esto se deshidrata ni se puede corregir a mano.
+        ->assertFormFieldDoesNotExist('dispositivo_modelo');
+});
+
+test('⚠️ y una app anterior a la 2.3.14 lo dice, en vez de quedar en blanco', function () {
+    // Un blanco se lee como «no tiene app». Lo que pasa es que esa versión no manda la
+    // cabecera, que es una respuesta distinta y es la que importa al publicar una nueva.
+    Livewire::test(EditCadete::class, ['record' => Cadete::factory()->create()->getRouteKey()])
+        ->assertSuccessful()
+        ->assertSee('Anterior a la 2.3.14');
+});
+
+test('⚠️ el listado se filtra por versión, que es la pregunta de después de publicar', function () {
+    $viejo = Cadete::factory()->create();
+    $nuevo = Cadete::factory()->create();
+
+    $viejo->forceFill(['version_app' => '2.3.14'])->save();
+    $nuevo->forceFill(['version_app' => '2.3.19'])->save();
+
+    Livewire::test(ListCadetes::class)
+        ->assertCanSeeTableRecords([$viejo, $nuevo])
+        ->filterTable('version_app', '2.3.14')
+        ->assertCanSeeTableRecords([$viejo])
+        ->assertCanNotSeeTableRecords([$nuevo]);
+});
+
+test('y las opciones del filtro salen de lo guardado, no de una lista fija', function () {
+    // Una lista fija envejece en cada release: el día que salga la 2.4.0 habría que
+    // acordarse de venir a tocar esto, y nadie se va a acordar.
+    $cadete = Cadete::factory()->create();
+    $cadete->forceFill(['version_app' => '9.9.9'])->save();
+
+    $opciones = Livewire::test(ListCadetes::class)
+        ->instance()
+        ->getTable()
+        ->getFilter('version_app')
+        ->getOptions();
+
+    expect($opciones)->toBe(['9.9.9' => '9.9.9']);
 });

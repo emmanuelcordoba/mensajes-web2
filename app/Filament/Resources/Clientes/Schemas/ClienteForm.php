@@ -40,28 +40,7 @@ class ClienteForm
                 Section::make('El cliente')
                     ->columns(2)
                     ->components([
-                        TextInput::make('nombre')
-                            ->label('Nombre')
-                            ->required()
-                            ->maxLength(255)
-                            ->columnSpanFull()
-                            ->helperText('Es el que gana sobre el de la app.'),
-
-                        TextInput::make('direccion')
-                            ->label('Dirección')
-                            ->required()
-                            ->maxLength(255),
-
-                        TextInput::make('telefono')
-                            ->label('Teléfono')
-                            ->tel()
-                            ->required()
-                            ->maxLength(20),
-
-                        TextInput::make('nombre_empleado')
-                            ->label('Nombre del empleado')
-                            ->maxLength(255)
-                            ->helperText('Quién atiende, si el cliente es un comercio.'),
+                        ...self::camposDelCliente(),
 
                         TextInput::make('numero')
                             ->label('Número')
@@ -204,6 +183,49 @@ class ClienteForm
                             ->visible(fn (?Cliente $record): bool => self::tieneCuenta($record)),
                     ]),
             ]);
+    }
+
+    /**
+     * Los campos del cliente mismo, sin los de la persona ni los de la cuenta.
+     *
+     * Están acá afuera porque el alta rápida de `UserForm` —el «crear» de adentro del
+     * select del comercio— los usa tal cual. Dos listas se habrían separado en los
+     * campos o en las reglas, que es exactamente lo que pasó en el sistema viejo entre
+     * `ajax/clientes/store` y `ClienteController@store`, que validaban distinto.
+     *
+     * ⚠️ **`numero` queda afuera a propósito, y no con `visibleOn('edit')`.** Adentro de
+     * un modal abierto desde la edición de una cuenta la operación es `edit`, así que
+     * ese `visibleOn` lo habría mostrado justo donde no va: al crear, el número lo
+     * asigna `clientes_numero_seq`. Ver el comentario del campo en `configure()`.
+     *
+     * @return list<TextInput>
+     */
+    public static function camposDelCliente(): array
+    {
+        return [
+            TextInput::make('nombre')
+                ->label('Nombre')
+                ->required()
+                ->maxLength(255)
+                ->columnSpanFull()
+                ->helperText('Es el que gana sobre el de la app.'),
+
+            TextInput::make('direccion')
+                ->label('Dirección')
+                ->required()
+                ->maxLength(255),
+
+            TextInput::make('telefono')
+                ->label('Teléfono')
+                ->tel()
+                ->required()
+                ->maxLength(20),
+
+            TextInput::make('nombre_empleado')
+                ->label('Nombre del empleado')
+                ->maxLength(255)
+                ->helperText('Quién atiende, si el cliente es un comercio.'),
+        ];
     }
 
     /** Si hay cuenta que editar. La pregunta la contesta el servicio, no el formulario. */

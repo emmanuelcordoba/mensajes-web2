@@ -168,6 +168,65 @@ test('the body is the one FCM v1 expects, and it does not carry data', function 
     });
 });
 
+// --------------------------------------------------------------- el canal
+
+/*
+| ⚠️ **En Android 8 y posteriores el sonido lo define el canal, no el payload.** El servidor
+| no manda un sonido: manda por cuál de los canales que la app declaró tiene que entrar el
+| aviso. `android.notification.sound` se ignora.
+|
+| ⚠️ Y de los seis avisos que le llegan al cadete, **sólo el de pedido nuevo pide canal**. Los
+| otros cinco caen en el canal general que la app declara en su manifiesto. Es a propósito:
+| el sonido fuerte tiene que significar una sola cosa.
+*/
+
+test('the new order notice asks for the loud channel, and nothing else does', function (string $metodo, array $argumentos, ?string $canal) {
+    NotificacionesAlTelefono::{$metodo}('token-del-telefono', ...$argumentos);
+
+    $trabajo = (Queue::pushedJobs()[EnviarNotificacion::class] ?? [])[0]['job'];
+
+    expect($trabajo->canal)->toBe($canal);
+})->with([
+    // ⚠️ El literal va escrito acá a propósito, y no `self::CANAL_DE_PEDIDOS`: lo que este
+    // test fija es el id exacto que viaja por la red, que tiene que ser el mismo que el
+    // `CANAL_DE_PEDIDOS` de la app del cadete. Un rename de un lado solo rompe esto.
+    'le asignaron un pedido' => ['nuevoPedido', [], 'pedidos_v1'],
+    'le escribieron' => ['nuevoMensaje', [], null],
+    'lo desbloquearon' => ['desbloqueado', [], null],
+    'tiene un pedido sin finalizar' => ['pedidoSinFinalizar', [], null],
+    'perdió el pedido' => ['pedidoPerdido', [], null],
+    'al cliente, cotizado' => ['pedidoCotizado', [77], null],
+]);
+
+test('the channel travels as android.notification.channel_id, with high priority', function () {
+    Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
+    Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
+    config(['services.firebase.proyecto' => 'proyecto']);
+
+    (new EnviarNotificacion('token', 'Nuevo pedido', 'Te toca', 'nuevo-pedido', [], 'pedidos_v1'))->handle();
+
+    Http::assertSent(fn ($peticion): bool => $peticion->data()['message']['android'] === [
+        // ⚠️ `high` y no la prioridad normal: con la pantalla apagada, un aviso normal puede
+        // esperar a la próxima ventana de mantenimiento de Doze, que son minutos. El reloj
+        // para confirmar un pedido es de cinco.
+        'priority' => 'high',
+        'notification' => ['channel_id' => 'pedidos_v1'],
+    ]);
+});
+
+test('without a channel there is no android block at all, which is how the client app keeps working', function () {
+    // El bloque entero es opcional. Un `channel_id` que la app no declaró haría que Firebase
+    // cayera en su canal de respaldo, así que no se manda uno inventado: los avisos al
+    // cliente van a otra app, que todavía no declara ninguno.
+    Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
+    Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
+    config(['services.firebase.proyecto' => 'proyecto']);
+
+    (new EnviarNotificacion('token', 'Pedido actualizado', 'Su pedido fue cotizado.'))->handle();
+
+    Http::assertSent(fn ($peticion): bool => ! array_key_exists('android', $peticion->data()['message']));
+});
+
 test('the switch is what puts the type on the wire', function () {
     Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
     Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));

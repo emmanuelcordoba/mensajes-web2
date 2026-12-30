@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\EnviarNotificacion;
 use App\Models\MotivoBloqueo;
+use App\Support\VersionDeLaApp;
 
 /**
  * Todo lo que el sistema le dice al teléfono de alguien.
@@ -42,6 +43,26 @@ class NotificacionesAlTelefono
      */
     public const CANAL_DE_PEDIDOS = 'pedidos_v1';
 
+    /**
+     * Desde qué versión de la app del cadete el aviso de pedido se manda **data-only**,
+     * para que el teléfono lo arme con FLAG_INSISTENT y suene hasta que lo atiendan.
+     *
+     * ⚠️ **Esto no es una mejora opcional por versión: es una incompatibilidad.** Un
+     * mensaje data-only lo tiene que dibujar la app, y la app lo dibuja recién desde esta
+     * versión, con `ServicioDeMensajes`. Si se le manda a una anterior, el cadete **no ve
+     * ni escucha nada** —no es que suene poco, no llega aviso— y nadie se entera hasta
+     * que alguien pierde un pedido.
+     *
+     * ⚠️ Por eso también se puede desplegar la web ANTES que la app, que es el orden
+     * normal acá: el que todavía no actualizó sigue recibiendo el aviso de siempre, por su
+     * canal, sonando una vez.
+     *
+     * ⚠️ **El que no manda versión queda del lado viejo**, y tiene que ser así: `null`
+     * es todo lo anterior a la 2.3.14, que es justamente lo que no sabe dibujar nada.
+     * `VersionDeLaApp::esAlMenos()` ya falla cerrado con null.
+     */
+    public const VERSION_CON_AVISO_INSISTENTE = '2.3.20';
+
     // ----------------------------------------------------------------- al cadete
 
     /**
@@ -52,7 +73,7 @@ class NotificacionesAlTelefono
      * siempre. Es a propósito: el sonido fuerte tiene que significar una sola cosa, o
      * en una semana el cadete lo ignora igual que al corto.
      */
-    public static function nuevoPedido(?string $token): void
+    public static function nuevoPedido(?string $token, ?string $versionDeLaApp = null): void
     {
         self::mandar(
             $token,
@@ -60,6 +81,7 @@ class NotificacionesAlTelefono
             'Te acaban de asignar un nuevo pedido',
             'nuevo-pedido',
             canal: self::CANAL_DE_PEDIDOS,
+            insistente: VersionDeLaApp::esAlMenos($versionDeLaApp, self::VERSION_CON_AVISO_INSISTENTE),
         );
     }
 
@@ -165,6 +187,7 @@ class NotificacionesAlTelefono
         ?string $tipo = null,
         ?int $pedidoId = null,
         ?string $canal = null,
+        bool $insistente = false,
     ): void {
         if ($token === null || trim($token) === '') {
             return;
@@ -172,6 +195,6 @@ class NotificacionesAlTelefono
 
         $datos = $pedidoId !== null ? ['pedido' => (string) $pedidoId] : [];
 
-        EnviarNotificacion::dispatch($token, $titulo, $cuerpo, $tipo, $datos, $canal)->afterCommit();
+        EnviarNotificacion::dispatch($token, $titulo, $cuerpo, $tipo, $datos, $canal, $insistente)->afterCommit();
     }
 }

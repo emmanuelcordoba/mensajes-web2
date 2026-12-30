@@ -198,33 +198,140 @@ test('the new order notice asks for the loud channel, and nothing else does', fu
     'al cliente, cotizado' => ['pedidoCotizado', [77], null],
 ]);
 
-test('the channel travels as android.notification.channel_id, with high priority', function () {
+test('⚠️ pedir canal manda el aviso SIN bloque notification, que es lo que lo hace sonar insistente', function () {
+    // ⚠️ Es el test que sostiene el sonido repetido, y lo que fija es una AUSENCIA, que es
+    // justo lo que nadie nota al refactorizar. Si el mensaje trae bloque `notification`,
+    // Firebase dibuja el aviso por su cuenta y, con la app en segundo plano, el servicio de
+    // la app no se entera: no hay dónde poner FLAG_INSISTENT, que es lo único que hace que
+    // Android repita el sonido. El aviso seguiría llegando, y sonaría UNA vez: la falla
+    // vuelve sola y en silencio.
+    Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
+    Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
+    config(['services.firebase.proyecto' => 'proyecto']);
+
+    (new EnviarNotificacion('token', 'Nuevo pedido', 'Te toca', 'nuevo-pedido', [], 'pedidos_v1', insistente: true))->handle();
+
+    Http::assertSent(function ($peticion): bool {
+        $mensaje = $peticion->data()['message'];
+
+        return ! array_key_exists('notification', $mensaje)
+            && $mensaje['android'] === [
+                // ⚠️ `high` y no la prioridad normal: con la pantalla apagada, un aviso
+                // normal puede esperar a la próxima ventana de mantenimiento de Doze, que
+                // son minutos. El reloj para confirmar un pedido es de cinco. Y además es la
+                // prioridad la que hace que FCM levante el proceso para el servicio.
+                'priority' => 'high',
+            ];
+    });
+});
+
+test('⚠️ y el título y el cuerpo bajan a data, porque ya no hay bloque que los lleve', function () {
+    // El que arma la notificación ahora es el teléfono, así que necesita el texto por algún
+    // lado. Si esto se rompe, el cadete ve un aviso con los textos de reserva que tiene
+    // `ServicioDeMensajes.java` cableados, no los que mandó la central.
+    Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
+    Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
+    config([
+        'services.firebase.proyecto' => 'proyecto',
+        // ⚠️ Apagado, que es como está en producción. Es la prueba de que el aviso insistente
+        // NO depende de este interruptor: `canal` viaja igual. Guiarse por `type` habría sido
+        // atar el sonido del pedido a una variable que hoy está en false.
+        'services.firebase.enviar_el_tipo' => false,
+    ]);
+
+    (new EnviarNotificacion('token', 'Nuevo pedido', 'Te toca', 'nuevo-pedido', ['pedido' => '1234'], 'pedidos_v1', insistente: true))->handle();
+
+    Http::assertSent(fn ($peticion): bool => $peticion->data()['message']['data'] === [
+        'pedido' => '1234',
+        'canal' => 'pedidos_v1',
+        'titulo' => 'Nuevo pedido',
+        'cuerpo' => 'Te toca',
+    ]);
+});
+
+/*
+| ⚠️ **La decisión por versión, que es lo que hace que esto se pueda desplegar.**
+|
+| El aviso data-only lo tiene que DIBUJAR la app, y la app sabe hacerlo recién desde la
+| 2.3.20. Mandárselo a una anterior no es mandarle un aviso peor: es no mandarle nada. Con
+| ~234 teléfonos en la calle y Play actualizando cuando quiere, la web se despliega siempre
+| antes que la app, así que sin esta decisión el despliegue deja sin avisos a todo el que
+| todavía no actualizó.
+|
+| Estos tests son los que impiden que alguien "simplifique" el parámetro de versión.
+*/
+
+test('⚠️ de la 2.3.20 para arriba el aviso va insistente, y de ahí para abajo NO', function (?string $version, bool $insistente) {
+    NotificacionesAlTelefono::nuevoPedido('token-del-telefono', $version);
+
+    $trabajo = (Queue::pushedJobs()[EnviarNotificacion::class] ?? [])[0]['job'];
+
+    expect($trabajo->insistente)->toBe($insistente);
+})->with([
+    // ⚠️ `null` es el que no manda la cabecera, o sea todo lo anterior a la 2.3.14: tiene
+    // que quedar del lado viejo, que es justo el que no sabe dibujar nada.
+    'no manda versión' => [null, false],
+    'una anterior al canal' => ['2.3.14', false],
+    'la del canal, sin servicio nativo' => ['2.3.19', false],
+    'la primera que lo sabe dibujar' => ['2.3.20', true],
+    'una posterior' => ['2.4.0', true],
+    // ⚠️ Se compara como versión y no como texto: para PHP '2.3.9' >= '2.3.20' es
+    // verdadero, porque el 9 le gana al 2 carácter por carácter. Al revés de lo que hace
+    // falta, y sin este caso el error no se ve.
+    'la 2.3.9 es MENOR que la 2.3.20' => ['2.3.9', false],
+    'cualquier cosa que no sea una versión falla cerrado' => ['vaya uno a saber', false],
+]);
+
+test('⚠️ pero el canal lo pide igual, así que el que no actualizó sigue escuchando el sonido nuevo', function (?string $version) {
+    // La versión decide la FORMA del mensaje, no el canal. El cadete en 2.3.19 ya tiene
+    // `pedidos_v1` creado y sigue recibiendo el aviso de Firebase por ese canal, sonando una
+    // vez. Perder eso sería cambiar una mejora a medias por un retroceso.
+    NotificacionesAlTelefono::nuevoPedido('token-del-telefono', $version);
+
+    $trabajo = (Queue::pushedJobs()[EnviarNotificacion::class] ?? [])[0]['job'];
+
+    expect($trabajo->canal)->toBe('pedidos_v1');
+})->with(['sin versión' => [null], 'vieja' => ['2.3.19'], 'nueva' => ['2.3.20']]);
+
+test('⚠️ y con el aviso NO insistente el canal viaja como siempre, en android.notification', function () {
+    // El que dibuja es Firebase, así que hay que decirle por cuál canal. Es el aviso que
+    // recibe hoy el parque entero y el que va a seguir recibiendo el que no actualice.
     Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
     Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
     config(['services.firebase.proyecto' => 'proyecto']);
 
     (new EnviarNotificacion('token', 'Nuevo pedido', 'Te toca', 'nuevo-pedido', [], 'pedidos_v1'))->handle();
 
-    Http::assertSent(fn ($peticion): bool => $peticion->data()['message']['android'] === [
-        // ⚠️ `high` y no la prioridad normal: con la pantalla apagada, un aviso normal puede
-        // esperar a la próxima ventana de mantenimiento de Doze, que son minutos. El reloj
-        // para confirmar un pedido es de cinco.
-        'priority' => 'high',
-        'notification' => ['channel_id' => 'pedidos_v1'],
-    ]);
+    Http::assertSent(function ($peticion): bool {
+        $mensaje = $peticion->data()['message'];
+
+        return $mensaje['notification'] === ['title' => 'Nuevo pedido', 'body' => 'Te toca']
+            && $mensaje['android'] === [
+                'priority' => 'high',
+                'notification' => ['channel_id' => 'pedidos_v1'],
+            ];
+    });
 });
 
-test('without a channel there is no android block at all, which is how the client app keeps working', function () {
-    // El bloque entero es opcional. Un `channel_id` que la app no declaró haría que Firebase
-    // cayera en su canal de respaldo, así que no se manda uno inventado: los avisos al
-    // cliente van a otra app, que todavía no declara ninguno.
+test('sin canal el aviso sigue siendo el de siempre, que es como la app de clientes sigue andando', function () {
+    // ⚠️ La otra mitad del cambio, y la que protege a la app de clientes: sin canal no hay
+    // `android`, y el bloque `notification` TIENE que seguir estando. Esa app no tiene
+    // servicio nativo que arme nada; si le llegara un aviso data-only, no mostraría nada.
     Http::fake(['fcm.googleapis.com/*' => Http::response([])]);
     Cache::put(AccesoAFirebase::CLAVE_DEL_TOKEN, 'un-access-token', now()->addMinutes(10));
     config(['services.firebase.proyecto' => 'proyecto']);
 
     (new EnviarNotificacion('token', 'Pedido actualizado', 'Su pedido fue cotizado.'))->handle();
 
-    Http::assertSent(fn ($peticion): bool => ! array_key_exists('android', $peticion->data()['message']));
+    Http::assertSent(function ($peticion): bool {
+        $mensaje = $peticion->data()['message'];
+
+        return ! array_key_exists('android', $mensaje)
+            && $mensaje['notification'] === [
+                'title' => 'Pedido actualizado',
+                'body' => 'Su pedido fue cotizado.',
+            ];
+    });
 });
 
 test('the switch is what puts the type on the wire', function () {

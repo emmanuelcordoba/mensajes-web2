@@ -75,6 +75,7 @@ class EnviarNotificacion implements ShouldQueue
         public ?string $tipo = null,
         public array $datos = [],
         public ?string $canal = null,
+        public bool $insistente = false,
     ) {}
 
     public function handle(): void
@@ -116,13 +117,33 @@ class EnviarNotificacion implements ShouldQueue
      */
     protected function mensaje(): array
     {
-        $mensaje = [
-            'token' => $this->token,
-            'notification' => [
+        $mensaje = ['token' => $this->token];
+        $data = $this->datos;
+
+        if ($this->insistente) {
+            // ⚠️ **Sin bloque `notification`, a propósito.** Es la condición para que el
+            // aviso suene hasta que lo atiendan. Si el mensaje trae ese bloque, Firebase
+            // dibuja la notificación por su cuenta y, con la app en segundo plano, el
+            // servicio de la app NO se entera: no hay dónde poner FLAG_INSISTENT, que es
+            // lo único que hace que Android repita el sonido. Ver `ServicioDeMensajes.java`
+            // en la app del cadete.
+            //
+            // ⚠️ Y por eso el título y el cuerpo bajan a `data`: ya no hay bloque que los
+            // lleve, y el que arma la notificación ahora es el teléfono.
+            //
+            // ⚠️ **Quién decide esto NO es este trabajo**, es
+            // `NotificacionesAlTelefono::nuevoPedido()`, mirando la versión que tiene el
+            // cadete en la mano. Mandarle data-only a una app sin servicio nativo es
+            // mandarle NADA: no suena poco, no llega.
+            $data['canal'] = $this->canal;
+            $data['titulo'] = $this->titulo;
+            $data['cuerpo'] = $this->cuerpo;
+        } else {
+            $mensaje['notification'] = [
                 'title' => $this->titulo,
                 'body' => $this->cuerpo,
-            ],
-        ];
+            ];
+        }
 
         if ($this->canal !== null) {
             $mensaje['android'] = [
@@ -130,15 +151,18 @@ class EnviarNotificacion implements ShouldQueue
                 // normal se puede quedar esperando a la próxima ventana de
                 // mantenimiento, que con la pantalla apagada son minutos, y un pedido
                 // que se avisa cinco minutos tarde ya se perdió: el reloj para
-                // confirmarlo es de cinco.
+                // confirmarlo es de cinco. Y además es la prioridad la que hace que FCM
+                // levante el proceso para el servicio nativo.
                 'priority' => 'high',
-                'notification' => [
-                    'channel_id' => $this->canal,
-                ],
             ];
-        }
 
-        $data = $this->datos;
+            if (! $this->insistente) {
+                // El aviso lo dibuja Firebase, así que hay que decirle por cuál canal.
+                // Cuando es insistente lo dibuja la app, que elige el canal ella con el
+                // `canal` que viaja en `data`.
+                $mensaje['android']['notification'] = ['channel_id' => $this->canal];
+            }
+        }
 
         if ($this->tipo !== null && self::seEnviaElTipo()) {
             $data['type'] = $this->tipo;

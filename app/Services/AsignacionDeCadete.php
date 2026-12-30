@@ -199,7 +199,11 @@ class AsignacionDeCadete
         // viejo: el `if` del token está afuera del `switch` de estados, así que también le
         // llega al que se lo lleva del mostrador y al que estaba inactivo. Visto desde el
         // teléfono tiene sentido: le asignaron un pedido.
-        NotificacionesAlTelefono::nuevoPedido($cadete->fcm_token);
+        // ⚠️ La versión va porque DECIDE LA FORMA DEL MENSAJE, no por estadística: de la
+        // 2.3.20 en adelante el aviso viaja data-only para que el teléfono lo arme y suene
+        // hasta que lo atiendan, y a una app anterior eso le llegaría como nada. El porqué
+        // entero está en `NotificacionesAlTelefono::VERSION_CON_AVISO_INSISTENTE`.
+        NotificacionesAlTelefono::nuevoPedido($cadete->fcm_token, $cadete->version_app);
 
         if ($deLaColaWeb) {
             // ⚠️ SÓLO el que vino de la cola web, como el sistema viejo: el de la app
